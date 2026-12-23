@@ -28,6 +28,27 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(JUCE stb)
 
+if(WIN32)
+    set(WEBVIEW2_VERSION "1.0.2210.55")
+    set(_webview2_root "${CMAKE_BINARY_DIR}/_deps/webview2")
+    set(_webview2_dir "${_webview2_root}/Microsoft.Web.WebView2.${WEBVIEW2_VERSION}")
+    
+    if(NOT EXISTS "${_webview2_dir}/build/native/include/WebView2.h")
+        message(STATUS "Downloading Microsoft.Web.WebView2 ${WEBVIEW2_VERSION} SDK...")
+        file(DOWNLOAD 
+            "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VERSION}" 
+            "${_webview2_root}/Microsoft.Web.WebView2.${WEBVIEW2_VERSION}.nupkg"
+            SHOW_PROGRESS
+        )
+        file(ARCHIVE_EXTRACT 
+            INPUT "${_webview2_root}/Microsoft.Web.WebView2.${WEBVIEW2_VERSION}.nupkg"
+            DESTINATION "${_webview2_dir}"
+        )
+    endif()
+    
+    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${_webview2_dir}" CACHE PATH "WebView2 package location" FORCE)
+endif()
+
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/webui.zip")
     message(FATAL_ERROR "native-juce/webui.zip not found. Build the React frontend (npm run build) and zip dist/ into native-juce/webui.zip before configuring CMake.")
 endif()

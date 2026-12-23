@@ -89,9 +89,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Setup NuGet
-        uses: nuget/setup-nuget@v2
-
       - name: Install UI dependencies & build frontend
         shell: bash
         run: |
@@ -112,21 +109,13 @@ jobs:
                       zf.write(full_path, rel_path)
           print('Created', out_zip, 'size=', os.path.getsize(out_zip))"
 
-      - name: Install Microsoft WebView2 SDK
+      - name: Configure CMake (Visual Studio 17 2022 x64)
         shell: bash
-        run: |
-          mkdir -p native-juce/packages
-          nuget install Microsoft.Web.WebView2 -Version 1.0.2210.55 -ExcludeVersion -OutputDirectory native-juce/packages
-
-      - name: Configure CMake (Visual Studio 17 2022 x64 + WebView2)
-        shell: bash
-        run: |
-          cmake -S native-juce -B build-win -G "Visual Studio 17 2022" -A x64 \
-            -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -w "$PWD/native-juce/packages")"
+        run: cmake -S native-juce -B build-win -G "Visual Studio 17 2022" -A x64
 
       - name: Build Native Windows Targets (Release)
         shell: bash
-        run: cmake --build build-win --config Release -j 4
+        run: cmake --build build-win --config Release
 
       - name: Verify Windows Build Outputs
         shell: bash

@@ -512,7 +512,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             })()}
           </div>
 
-          {/* Bottom row: Channel Letter (left) + ON/OFF & '+' buttons (right) */}
+          {/* Bottom row: Channel Letter (left) + '+' & ON/OFF buttons (right) */}
           <div className="flex items-end justify-between gap-1.5">
             {CHANNEL_LETTERS[channel.id] ? (
               <div className="flex flex-col items-start leading-none pointer-events-none select-none pl-0.5">
@@ -538,11 +538,29 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             )}
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!effectivePower}
+                onClick={() => {
+                  if (!effectivePower) return;
+                  onOpenTimbrePicker(channel.id);
+                }}
+                className={`flex items-center justify-center w-[24px] h-[24px] rounded-md border backdrop-blur-sm transition-all shrink-0 ${
+                  effectivePower
+                    ? 'bg-black/60 hover:bg-black/80 border-white/20 hover:border-white/40 text-white cursor-pointer'
+                    : 'bg-black/40 border-white/10 text-slate-500 opacity-50 cursor-not-allowed pointer-events-none'
+                }`}
+                title={effectivePower ? 'Carregar timbre por categoria' : 'Canal desabilitado'}
+              >
+                <Plus className="w-3.5 h-3.5" style={{ color: effectivePower ? accent.text : '#64748b' }} />
+              </button>
+
               {/* ON/OFF toggle — locked when Master is muted */}
               <MidiMappable
                 controlId={`ch:${channel.id}:power`}
                 label={`${CHANNEL_LETTERS[channel.id] || channel.id} · ON/OFF`}
                 kind="toggle"
+                className="flex items-center"
                 badgeClassName="-top-2.5 -left-1"
               >
                 <button
@@ -552,7 +570,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
                     if (masterMuted) return;
                     onUpdate({ ...channel, power: !channel.power });
                   }}
-                  className={`relative z-30 px-1.5 h-[24px] rounded-md text-[9.5px] font-bold tracking-wider border transition-all shrink-0 ${
+                  className={`relative z-30 w-[34px] h-[24px] flex items-center justify-center rounded-md text-[9.5px] font-bold tracking-wider border transition-all shrink-0 ${
                     masterMuted
                       ? 'bg-black/60 text-slate-500 border-white/15 cursor-not-allowed opacity-60 pointer-events-none'
                       : channel.power
@@ -571,23 +589,6 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
                   {effectivePower ? 'ON' : 'OFF'}
                 </button>
               </MidiMappable>
-
-              <button
-                type="button"
-                disabled={!effectivePower}
-                onClick={() => {
-                  if (!effectivePower) return;
-                  onOpenTimbrePicker(channel.id);
-                }}
-                className={`flex items-center justify-center w-[24px] h-[24px] rounded-md border backdrop-blur-sm transition-all shrink-0 ${
-                  effectivePower
-                    ? 'bg-black/60 hover:bg-black/80 border-white/20 hover:border-white/40 text-white cursor-pointer'
-                    : 'bg-black/40 border-white/10 text-slate-500 opacity-50 cursor-not-allowed pointer-events-none'
-                }`}
-                title={effectivePower ? 'Carregar timbre por categoria' : 'Canal desabilitado'}
-              >
-                <Plus className="w-3.5 h-3.5" style={{ color: effectivePower ? accent.text : '#64748b' }} />
-              </button>
             </div>
           </div>
         </div>
