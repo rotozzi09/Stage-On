@@ -1,0 +1,6 @@
+{
+  "name": "FluidKeys Workstation",
+  "description": "Professional live keyboard workstation with side-by-side vertical channel strips, multi-engine synth, organ, sample player, continuous pads, layer effects, and ultra-low-latency desktop architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

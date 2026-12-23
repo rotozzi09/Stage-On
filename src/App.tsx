@@ -1,0 +1,1453 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  ChannelState,
+  ContinuousPadState,
+  DrumPadState,
+  PresetSlot,
+  AudioSettingsState,
+  ConnectedMidiDevice,
+  Vst3PluginSlot,
+  TIMBRE_CATEGORIES,
+  TimbreCategoryId,
+  TimbreFileEntry,
+  TimbreFolder,
+  MidiMapping,
+  Mod1Type,
+  Mod2Type,
+  FilterModel,
+  ReverbType,
+} from './types';
+import { MidiLearnProvider, ArmedMidiTarget, formatMidiMappingBadge } from './MidiLearnContext';
+import { Header } from './components/Header';
+import { Sidebar } from './components/Sidebar';
+import { ChannelStrip } from './components/ChannelStrip';
+import { MasterStrip } from './components/MasterStrip';
+import { ContinuousPadStrip } from './components/ContinuousPadStrip';
+import { EffectsDrawer } from './components/EffectsDrawer';
+import { VirtualKeyboard } from './components/VirtualKeyboard';
+import { SettingsModal } from './components/SettingsModal';
+import { TimbreManagerModal } from './components/TimbreManagerModal';
+import { TimbrePickerModal } from './components/TimbrePickerModal';
+import { Vst3Modal } from './components/Vst3Modal';
+import { FlowchartLines } from './components/FlowchartLines';
+import { audioEngine } from './audioEngine';
+import { midiToNoteName, noteNameToMidi, isMidiInChannelSplit } from './utils/midiNotes';
+
+const SUPPORTED_TIMBRE_EXTENSIONS = new Set([
+  'sf2',
+  'sf3',
+  'sfz',
+  'npno',
+  'nsmp',
+  'nsmp3',
+  'nsmp4',
+  'wav',
+  'aif',
+  'aiff',
+  'ogg',
+  'flac',
+  'mp3',
+  'm4a',
+]);
+
+const CHANNEL_COLORS = [
+  'bg-blue-500',
+  'bg-orange-500',
+  'bg-purple-500',
+  'bg-yellow-500',
+  'bg-cyan-500',
+  'bg-pink-500',
+  'bg-red-500',
+  'bg-emerald-500',
+];
+
+const STAGE_ON_LETTERS = ['S', 'T', 'A', 'G', 'E', 'O', 'N'] as const;
+
+const createEmptyChannel = (index: number): ChannelState => ({
+  id: `ch${index}`,
+  name: STAGE_ON_LETTERS[index - 1] || `Canal ${index}`,
+  color: CHANNEL_COLORS[(index - 1) % CHANNEL_COLORS.length],
+  power: true,
+  engineType: 'sample',
+  knobTarget: 'reverb',
+  presetName: 'Vazio',
+  mute: false,
+  solo: false,
+  volume: 0.72,
+  pan: 0,
+  octave: 0,
+  transpose: 0,
+  splitLo: 'C1',
+  splitHi: 'G6',
+  velocityCurve: 'medium',
+  midiChannel: index,
+  fxChain: {
+    enabled: true,
+    mod1: { enabled: false, type: 'trem', rate: 0.2, amount: 0 },
+    ampEq: { enabled: false, model: 'small', drive: 0, bass: 0.5, mid: 0.5, treble: 0.5, midFreq: 0.5 },
+    delay: { enabled: false, delayMs: 350, feedback: 0.32, dryWet: 0, pingPong: true, filter: 0, analog: 0 },
+    mod2: { enabled: false, type: 'chor', rate: 0.3, amount: 0 },
+    comp: { enabled: false, amount: 0, fast: false },
+    reverb: { enabled: false, type: 'hall', dryWet: 0, bright: false },
+  },
+  engineParams: {
+    cutoff: 12000,
+    resonance: 1,
+  },
+});
+
+const INITIAL_CHANNELS: ChannelState[] = Array.from({ length: 7 }, (_, i) =>
+  createEmptyChannel(i + 1)
+);
+
+const INITIAL_PADS: ContinuousPadState = {
+  enabled: false,
+  level: 0,
+  volume: 0.85,
+  cutoff: 2500,
+  shimmer: 0,
+  plusFifth: false,
+  plusOctave: false,
+  activeNotes: [],
+};
+
+const INITIAL_DRUM_PADS: DrumPadState = {
+  volume: 0.85,
+  pads: Array.from({ length: 16 }, (_, index) => ({
+    index,
+    name: '',
+  })),
+};
+
+const PRESET_STORAGE_KEY = 'stage_on_preset_slots_v1';
+const MIDI_MAPPINGS_STORAGE_KEY = 'stage_on_midi_mappings_v1';
+
+const PAD_NOTE_FREQUENCIES: Record<string, number> = {
+  C: 130.81,
+  'C#': 138.59,
+  D: 146.83,
+  'D#': 155.56,
+  E: 164.81,
+  F: 174.61,
+  'F#': 185.0,
+  G: 196.0,
+  'G#': 207.65,
+  A: 220.0,
+  'A#': 233.08,
+  B: 246.94,
+};
+
+const MOD1_TYPES: Mod1Type[] = ['rm', 'trem', 'apan', 'awah', 'wah', 'pump'];
+const MOD2_TYPES: Mod2Type[] = ['chor', 'flang', 'phas', 'vibe', 'ens', 'spin'];
+const AMP_MODELS: FilterModel[] = ['small', 'jc', 'twin', 'rotary', 'lp', 'hp'];
+const REVERB_TYPES: ReverbType[] = ['room', 'booth', 'spring', 'stage', 'hall', 'cath'];
+
+const cloneChannels = (list: ChannelState[]): ChannelState[] =>
+  list.slice(0, 7).map((c) => ({
+    ...c,
+    fxChain: {
+      enabled: c.fxChain.enabled,
+      mod1: { ...c.fxChain.mod1 },
+      ampEq: { ...c.fxChain.ampEq },
+      delay: { ...c.fxChain.delay },
+      mod2: { ...c.fxChain.mod2 },
+      comp: { ...c.fxChain.comp },
+      reverb: { ...c.fxChain.reverb },
+    },
+    engineParams: {
+      ...c.engineParams,
+      drawbars: c.engineParams.drawbars ? [...c.engineParams.drawbars] : undefined,
+    },
+  }));
+
+const clonePads = (p: ContinuousPadState): ContinuousPadState => ({
+  ...p,
+  volume: typeof p.volume === 'number' ? p.volume : 0.85,
+  activeNotes: [...p.activeNotes],
+});
+
+const loadInitialMidiMappings = (): Record<string, MidiMapping> => {
+  try {
+    const raw = localStorage.getItem(MIDI_MAPPINGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Record<string, MidiMapping>;
+  } catch {
+    return {};
+  }
+};
+
+const createDefaultPresetSlots = (): PresetSlot[] =>
+  Array.from({ length: 8 }, (_, idx) => ({
+    slot: idx + 1,
+    name: `Preset ${idx + 1}`,
+    stored: false,
+    channels: cloneChannels(INITIAL_CHANNELS),
+    pads: clonePads(INITIAL_PADS),
+    masterVolume: 0.85,
+    masterMuted: false,
+  }));
+
+const loadInitialPresetSlots = (): PresetSlot[] => {
+  const defaults = createDefaultPresetSlots();
+  try {
+    const raw = localStorage.getItem(PRESET_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return defaults;
+    return defaults.map((def) => {
+      const match = parsed.find((item) => item && item.slot === def.slot);
+      if (!match || !Array.isArray(match.channels) || match.channels.length === 0) return def;
+      return {
+        slot: def.slot,
+        name: typeof match.name === 'string' && match.name.trim() ? match.name : def.name,
+        stored: Boolean(match.stored),
+        channels: cloneChannels(match.channels),
+        pads: match.pads ? clonePads(match.pads) : clonePads(INITIAL_PADS),
+        masterVolume: typeof match.masterVolume === 'number' ? match.masterVolume : 0.85,
+        masterMuted: Boolean(match.masterMuted),
+      };
+    });
+  } catch {
+    return defaults;
+  }
+};
+
+export default function App() {
+  const [presetSlots, setPresetSlots] = useState<PresetSlot[]>(loadInitialPresetSlots);
+  const [activePresetSlot, setActivePresetSlot] = useState<number>(1);
+  const [presetName, setPresetName] = useState<string>(() => loadInitialPresetSlots()[0]?.name || 'Preset 1');
+  const [isStoring, setIsStoring] = useState<boolean>(false);
+  const [flashingPresetSlot, setFlashingPresetSlot] = useState<number | null>(null);
+
+  const [channels, setChannels] = useState<ChannelState[]>(() =>
+    cloneChannels(loadInitialPresetSlots()[0]?.channels || INITIAL_CHANNELS)
+  );
+  const [masterVolume, setMasterVolume] = useState<number>(
+    () => loadInitialPresetSlots()[0]?.masterVolume ?? 0.85
+  );
+  const [masterMuted, setMasterMuted] = useState<boolean>(
+    () => loadInitialPresetSlots()[0]?.masterMuted ?? false
+  );
+  const [vstPlugins, setVstPlugins] = useState<Vst3PluginSlot[]>([]);
+  const [isVst3Open, setIsVst3Open] = useState<boolean>(false);
+  const [timbreFolders, setTimbreFolders] = useState<TimbreFolder[]>([]);
+  const [pads, setPads] = useState<ContinuousPadState>(() =>
+    clonePads(loadInitialPresetSlots()[0]?.pads || INITIAL_PADS)
+  );
+  const [drumPads, setDrumPads] = useState<DrumPadState>(INITIAL_DRUM_PADS);
+  const [lastDrumHit, setLastDrumHit] = useState<{ index: number; ts: number } | null>(null);
+  const [showSidebar, setShowSidebar] = useState<boolean>(true);
+  const [selectedFxChannelId, setSelectedFxChannelId] = useState<string>('ch1');
+  const [showFxDrawer, setShowFxDrawer] = useState<boolean>(false);
+  const [showKeyboard, setShowKeyboard] = useState<boolean>(false);
+  const [showPads, setShowPads] = useState<boolean>(false);
+  const [midiLearnActive, setMidiLearnActive] = useState<boolean>(false);
+  const [armedTarget, setArmedTarget] = useState<ArmedMidiTarget | null>(null);
+  const [midiMappings, setMidiMappings] = useState<Record<string, MidiMapping>>(loadInitialMidiMappings);
+  const [lastMappedControlId, setLastMappedControlId] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isTimbreManagerOpen, setIsTimbreManagerOpen] = useState<boolean>(false);
+  const [pickerChannelId, setPickerChannelId] = useState<string | null>(null);
+  const [listeningSplit, setListeningSplit] = useState<{ channelId: string; bound: 'lo' | 'hi' } | null>(null);
+  const [midiDevices, setMidiDevices] = useState<ConnectedMidiDevice[]>([]);
+  const [selectedMidiDeviceId, setSelectedMidiDeviceId] = useState<string>('all');
+  const [midiAccessStatus, setMidiAccessStatus] = useState<'ready' | 'unsupported' | 'denied'>('ready');
+
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const stageMainRef = useRef<HTMLElement>(null);
+  const pendingCategoryRef = useRef<TimbreCategoryId>('pianos');
+  const storeFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mappedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const channelsRef = useRef<ChannelState[]>(channels);
+  const masterMutedRef = useRef<boolean>(masterMuted);
+  const selectedMidiDeviceIdRef = useRef<string>(selectedMidiDeviceId);
+  const refreshMidiRef = useRef<(() => void) | null>(null);
+  const listeningSplitRef = useRef<{ channelId: string; bound: 'lo' | 'hi' } | null>(listeningSplit);
+  const midiLearnActiveRef = useRef<boolean>(midiLearnActive);
+  const armedTargetRef = useRef<ArmedMidiTarget | null>(armedTarget);
+  const midiMappingsRef = useRef<Record<string, MidiMapping>>(midiMappings);
+  const lastCcValuesRef = useRef<Map<string, number>>(new Map());
+  const applyMappedControlRef = useRef<((controlId: string, norm: number, isEdge: boolean) => void) | null>(null);
+  const handleSelectPresetSlotRef = useRef<((slot: number) => void) | null>(null);
+
+  useEffect(() => {
+    channelsRef.current = channels;
+  }, [channels]);
+
+  useEffect(() => {
+    selectedMidiDeviceIdRef.current = selectedMidiDeviceId;
+  }, [selectedMidiDeviceId]);
+
+  useEffect(() => {
+    masterMutedRef.current = masterMuted;
+    if (masterMuted) {
+      setPickerChannelId(null);
+      setListeningSplit(null);
+      setShowFxDrawer(false);
+    }
+  }, [masterMuted]);
+
+  useEffect(() => {
+    listeningSplitRef.current = listeningSplit;
+  }, [listeningSplit]);
+
+  useEffect(() => {
+    midiLearnActiveRef.current = midiLearnActive;
+    if (!midiLearnActive) {
+      setArmedTarget(null);
+    } else {
+      setListeningSplit(null);
+    }
+  }, [midiLearnActive]);
+
+  useEffect(() => {
+    armedTargetRef.current = armedTarget;
+  }, [armedTarget]);
+
+  useEffect(() => {
+    midiMappingsRef.current = midiMappings;
+    try {
+      localStorage.setItem(MIDI_MAPPINGS_STORAGE_KEY, JSON.stringify(midiMappings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [midiMappings]);
+
+  // Keep Continuous Pad audio engine always synced with pads state (including MIDI & preset changes)
+  useEffect(() => {
+    const freqs = pads.activeNotes.map((n) => PAD_NOTE_FREQUENCIES[n] || 130.81);
+    const padVol = typeof pads.volume === 'number' ? pads.volume : 0.85;
+    audioEngine.setContinuousPad(
+      pads.enabled && pads.activeNotes.length > 0,
+      pads.activeNotes,
+      freqs,
+      pads.level,
+      pads.cutoff,
+      pads.plusFifth,
+      pads.plusOctave,
+      padVol
+    );
+  }, [pads]);
+
+  useEffect(() => {
+    audioEngine.setDrumVolume(drumPads.volume);
+  }, [drumPads.volume]);
+
+  const [audioSettings, setAudioSettings] = useState<AudioSettingsState>({
+    isStandalone: true,
+    deviceType: 'CoreAudio',
+    deviceTypes: ['CoreAudio', 'ASIO', 'WASAPI'],
+    outputDeviceName: 'Default Output',
+    outputDevices: ['Default Output', 'Universal Audio Apollo', 'Focusrite Scarlett'],
+    inputDeviceName: 'MIDI USB Keyboard',
+    sampleRate: 48000,
+    sampleRates: [44100, 48000, 88200, 96000],
+    bufferSize: 128,
+    bufferSizes: [64, 128, 256, 512, 1024],
+  });
+
+  const handleUpdateChannel = (updated: ChannelState) => {
+    if (masterMutedRef.current) return;
+    setChannels((prev) =>
+      prev.map((c) => {
+        if (c.id !== updated.id) return c;
+        // If channel is disabled, allow only toggling power or turning it OFF; ignore other mutations while OFF
+        if (!c.power && !updated.power) return c;
+        return updated;
+      })
+    );
+    if (!updated.power) {
+      if (pickerChannelId === updated.id) setPickerChannelId(null);
+      if (selectedFxChannelId === updated.id && showFxDrawer) setShowFxDrawer(false);
+      if (listeningSplit?.channelId === updated.id) setListeningSplit(null);
+    }
+  };
+
+  // Trigger OS folder picker for the chosen category (appends to existing folders!)
+  const handleRequestAddFolder = (categoryId: TimbreCategoryId) => {
+    pendingCategoryRef.current = categoryId;
+    if (folderInputRef.current) {
+      folderInputRef.current.value = '';
+      folderInputRef.current.click();
+    }
+  };
+
+  const handleFolderSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const categoryId = pendingCategoryRef.current;
+    const filesArray = Array.from(fileList);
+
+    // Filter timbre/sample files first; if folder has no recognized extension, include all files
+    const matched = filesArray.filter((f) => {
+      const ext = f.name.split('.').pop()?.toLowerCase() || '';
+      return SUPPORTED_TIMBRE_EXTENSIONS.has(ext);
+    });
+    const usable = matched.length > 0 ? matched : filesArray;
+
+    const firstPath = (usable[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const folderName = firstPath.includes('/')
+      ? firstPath.split('/')[0]
+      : `Pasta ${new Date().toLocaleTimeString()}`;
+
+    const folderId = `folder-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const entries: TimbreFileEntry[] = usable
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((f, idx) => {
+        const ext = f.name.split('.').pop()?.toLowerCase() || '';
+        const baseName = ext ? f.name.slice(0, -(ext.length + 1)) : f.name;
+        const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+        return {
+          id: `${folderId}-file-${idx}`,
+          name: baseName,
+          fileName: f.name,
+          relativePath: rel,
+          extension: ext || 'bin',
+          folderId,
+          categoryId,
+          file: f,
+        };
+      });
+
+    const newFolder: TimbreFolder = {
+      id: folderId,
+      name: folderName,
+      categoryId,
+      files: entries,
+      addedAt: Date.now(),
+    };
+
+    // Append — NEVER replace previous folders in the same category!
+    setTimbreFolders((prev) => [...prev, newFolder]);
+  };
+
+  // Remove ONLY one selected folder (never reset all folders)
+  const handleRemoveFolder = (folderId: string) => {
+    setTimbreFolders((prev) => prev.filter((f) => f.id !== folderId));
+  };
+
+  // Load a user timbre onto a channel and automatically apply its category wallpaper
+  const handleSelectTimbreForChannel = async (channelId: string, entry: TimbreFileEntry) => {
+    const target = channels.find((c) => c.id === channelId);
+    if (!target || !target.power) return;
+
+    const categoryMeta = TIMBRE_CATEGORIES.find((c) => c.id === entry.categoryId);
+
+    setChannels((prev) =>
+      prev.map((c) =>
+        c.id === channelId && c.power
+          ? {
+              ...c,
+              name: entry.name,
+              presetName: categoryMeta?.shortLabel || entry.extension.toUpperCase(),
+              categoryId: entry.categoryId,
+              engineType: 'sample',
+              engineParams: {
+                ...c.engineParams,
+                sampleFile: entry.fileName,
+                imagePath: categoryMeta?.wallpaper,
+              },
+            }
+          : c
+      )
+    );
+
+    await audioEngine.loadChannelFile(channelId, entry.file);
+  };
+
+  const handleClearChannel = (channelId: string) => {
+    audioEngine.clearChannelBuffer(channelId);
+    const channelIdx = Number(channelId.replace('ch', '')) || 1;
+    const defaultLetter = STAGE_ON_LETTERS[channelIdx - 1] || `Canal ${channelIdx}`;
+    setChannels((prev) =>
+      prev.map((c) =>
+        c.id === channelId
+          ? {
+              ...c,
+              name: defaultLetter,
+              presetName: 'Vazio',
+              categoryId: undefined,
+              engineParams: {
+                ...c.engineParams,
+                sampleFile: undefined,
+                imagePath: undefined,
+              },
+            }
+          : c
+      )
+    );
+  };
+
+  const handleAddChannel = () => {
+    if (channels.length >= 7) return;
+    setChannels((prev) => [...prev, createEmptyChannel(prev.length + 1)]);
+  };
+
+  const handlePanic = () => {
+    audioEngine.panic();
+    setPads((prev) => ({ ...prev, enabled: false }));
+  };
+
+  const handleStoreIntoSlot = (slotNumber: number) => {
+    const finalName = presetName.trim() || `Preset ${slotNumber}`;
+    setPresetName(finalName);
+
+    const updatedSlots = presetSlots.map((slotItem) =>
+      slotItem.slot === slotNumber
+        ? {
+            ...slotItem,
+            name: finalName,
+            stored: true,
+            channels: cloneChannels(channels),
+            pads: clonePads(pads),
+            masterVolume,
+            masterMuted,
+          }
+        : slotItem
+    );
+
+    setPresetSlots(updatedSlots);
+    setActivePresetSlot(slotNumber);
+    setIsStoring(false);
+
+    try {
+      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(updatedSlots));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    if (storeFeedbackTimerRef.current) {
+      clearTimeout(storeFeedbackTimerRef.current);
+    }
+    setFlashingPresetSlot(null);
+    requestAnimationFrame(() => {
+      setFlashingPresetSlot(slotNumber);
+    });
+    storeFeedbackTimerRef.current = setTimeout(() => {
+      setFlashingPresetSlot(null);
+    }, 950);
+  };
+
+  const handleToggleStoreArm = () => {
+    setIsStoring((prev) => !prev);
+  };
+
+  const handleSelectPresetSlot = async (slotNumber: number) => {
+    if (isStoring) {
+      handleStoreIntoSlot(slotNumber);
+      return;
+    }
+
+    const target = presetSlots.find((s) => s.slot === slotNumber);
+    if (!target) return;
+
+    // Detach active channel buses into spillover BEFORE updating state so ringing notes & FX tails don't cut
+    audioEngine.beginPresetTransition();
+
+    const restoredChannels = cloneChannels(target.channels);
+    const restoredPads = clonePads(target.pads);
+
+    setActivePresetSlot(slotNumber);
+    setPresetName(target.name);
+    setChannels(restoredChannels);
+    setPads(restoredPads);
+    setMasterVolume(typeof target.masterVolume === 'number' ? target.masterVolume : 0.85);
+    setMasterMuted(Boolean(target.masterMuted));
+
+    const activeFxChannel = restoredChannels.find((c) => c.id === selectedFxChannelId);
+    if (activeFxChannel && !activeFxChannel.power && showFxDrawer) {
+      setShowFxDrawer(false);
+    }
+    if (pickerChannelId) {
+      const pickerCh = restoredChannels.find((c) => c.id === pickerChannelId);
+      if (!pickerCh || !pickerCh.power) {
+        setPickerChannelId(null);
+      }
+    }
+
+    // Sync loaded audio buffers with restored preset channels
+    await Promise.all(
+      restoredChannels.map(async (ch) => {
+        const sampleFile = ch.engineParams.sampleFile;
+        if (!sampleFile) {
+          audioEngine.clearChannelBuffer(ch.id);
+          return;
+        }
+        const exactFolderMatch = timbreFolders
+          .filter((f) => !ch.categoryId || f.categoryId === ch.categoryId)
+          .flatMap((f) => f.files)
+          .find((entry) => entry.fileName === sampleFile);
+        const fallbackMatch =
+          exactFolderMatch ||
+          timbreFolders.flatMap((f) => f.files).find((entry) => entry.fileName === sampleFile);
+
+        if (fallbackMatch?.file) {
+          await audioEngine.loadChannelFile(ch.id, fallbackMatch.file);
+        } else {
+          audioEngine.clearChannelBuffer(ch.id);
+        }
+      })
+    );
+  };
+
+  handleSelectPresetSlotRef.current = handleSelectPresetSlot;
+
+  const clearMapping = (controlId: string) => {
+    setMidiMappings((prev) => {
+      if (!prev[controlId]) return prev;
+      const next = { ...prev };
+      delete next[controlId];
+      return next;
+    });
+  };
+
+  const applyMappedControl = (controlId: string, rawNorm: number, isEdge: boolean) => {
+    const norm = Number(Math.max(0, Math.min(1, rawNorm)).toFixed(3));
+
+    if (controlId === 'master:volume') {
+      setMasterVolume(norm);
+      return;
+    }
+    if (controlId === 'master:mute') {
+      if (isEdge) setMasterMuted((m) => !m);
+      return;
+    }
+    if (controlId === 'pads:toggle') {
+      if (isEdge) setShowPads((v) => !v);
+      return;
+    }
+    if (controlId === 'drum:volume') {
+      setDrumPads((prev) => ({ ...prev, volume: norm }));
+      return;
+    }
+
+    if (controlId.startsWith('drum:pad:')) {
+      if (isEdge && !masterMutedRef.current) {
+        const padIdx = Number(controlId.slice('drum:pad:'.length));
+        if (Number.isInteger(padIdx) && padIdx >= 0 && padIdx < 16) {
+          const velocity = Math.max(1, Math.min(127, Math.round(rawNorm * 127) || 120));
+          audioEngine.triggerDrumPad(padIdx, velocity);
+          setLastDrumHit({ index: padIdx, ts: Date.now() });
+        }
+      }
+      return;
+    }
+
+    if (controlId.startsWith('preset:')) {
+      if (isEdge) {
+        const slotNum = Number(controlId.slice('preset:'.length));
+        if (slotNum >= 1 && slotNum <= 8) {
+          handleSelectPresetSlotRef.current?.(slotNum);
+        }
+      }
+      return;
+    }
+
+    if (controlId.startsWith('pad:')) {
+      if (controlId === 'pad:volume') {
+        setPads((prev) => ({ ...prev, volume: norm }));
+      } else if (controlId === 'pad:level') {
+        setPads((prev) => ({ ...prev, level: norm }));
+      } else if (controlId === 'pad:cutoff') {
+        const hz = Math.round(200 * Math.pow(8000 / 200, norm));
+        setPads((prev) => ({ ...prev, cutoff: hz }));
+      } else if (controlId === 'pad:enabled') {
+        if (isEdge) {
+          setPads((prev) => {
+            const enabling = !prev.enabled;
+            return {
+              ...prev,
+              enabled: enabling,
+              level: enabling && prev.level <= 0 ? 0.72 : prev.level,
+            };
+          });
+        }
+      } else if (controlId === 'pad:plusFifth') {
+        if (isEdge) setPads((prev) => ({ ...prev, plusFifth: !prev.plusFifth }));
+      } else if (controlId === 'pad:plusOctave') {
+        if (isEdge) setPads((prev) => ({ ...prev, plusOctave: !prev.plusOctave }));
+      } else if (controlId.startsWith('pad:note:')) {
+        if (isEdge) {
+          const note = controlId.slice('pad:note:'.length);
+          setPads((prev) => ({
+            ...prev,
+            activeNotes: prev.activeNotes.includes(note)
+              ? prev.activeNotes.filter((n) => n !== note)
+              : [...prev.activeNotes, note],
+          }));
+        }
+      }
+      return;
+    }
+
+    if (controlId.startsWith('ch:')) {
+      const parts = controlId.split(':');
+      const chId = parts[1];
+      const prop = parts[2];
+
+      if (masterMutedRef.current) return;
+
+      setChannels((prev) =>
+        prev.map((ch) => {
+          if (ch.id !== chId) return ch;
+
+          if (prop === 'power') {
+            if (!isEdge) return ch;
+            return { ...ch, power: !ch.power };
+          }
+
+          if (!ch.power) return ch;
+
+          if (prop === 'mute') {
+            return isEdge ? { ...ch, mute: !ch.mute } : ch;
+          }
+          if (prop === 'solo') {
+            return isEdge ? { ...ch, solo: !ch.solo } : ch;
+          }
+          if (prop === 'volume') {
+            return { ...ch, volume: norm };
+          }
+          if (prop === 'knobTarget') {
+            if (!isEdge) return ch;
+            const targets: Array<'reverb' | 'delay' | 'comp' | 'cutoff'> = ['reverb', 'delay', 'comp', 'cutoff'];
+            const curr = ch.knobTarget || 'reverb';
+            const next = targets[(targets.indexOf(curr) + 1) % targets.length];
+            return { ...ch, knobTarget: next };
+          }
+          if (prop === 'knob') {
+            const target = ch.knobTarget || 'reverb';
+            if (target === 'reverb') {
+              return {
+                ...ch,
+                fxChain: { ...ch.fxChain, reverb: { ...ch.fxChain.reverb, enabled: norm > 0, dryWet: norm } },
+              };
+            }
+            if (target === 'delay') {
+              return {
+                ...ch,
+                fxChain: { ...ch.fxChain, delay: { ...ch.fxChain.delay, enabled: norm > 0, dryWet: norm } },
+              };
+            }
+            if (target === 'comp') {
+              return {
+                ...ch,
+                fxChain: { ...ch.fxChain, comp: { ...ch.fxChain.comp, enabled: norm > 0, amount: norm } },
+              };
+            }
+            const cutoffHz = Math.round(200 * Math.pow(12000 / 200, norm));
+            return {
+              ...ch,
+              engineParams: { ...ch.engineParams, cutoff: cutoffHz },
+            };
+          }
+
+          if (prop === 'fx') {
+            const fxSub = parts[3];
+            const fxParam = parts[4];
+            const fx = ch.fxChain;
+
+            if (fxSub === 'enabled') {
+              return isEdge ? { ...ch, fxChain: { ...fx, enabled: !fx.enabled } } : ch;
+            }
+            if (fxSub === 'mod1') {
+              if (fxParam === 'enabled' && isEdge) {
+                return { ...ch, fxChain: { ...fx, mod1: { ...fx.mod1, enabled: !fx.mod1.enabled } } };
+              }
+              if (fxParam === 'type' && isEdge) {
+                const nextType = MOD1_TYPES[(MOD1_TYPES.indexOf(fx.mod1.type) + 1) % MOD1_TYPES.length];
+                return { ...ch, fxChain: { ...fx, mod1: { ...fx.mod1, type: nextType } } };
+              }
+              if (fxParam === 'rate') {
+                return { ...ch, fxChain: { ...fx, mod1: { ...fx.mod1, rate: norm } } };
+              }
+              if (fxParam === 'amount') {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    mod1: { ...fx.mod1, enabled: norm > 0 ? true : fx.mod1.enabled, amount: norm },
+                  },
+                };
+              }
+            }
+            if (fxSub === 'ampEq') {
+              if (fxParam === 'enabled' && isEdge) {
+                return { ...ch, fxChain: { ...fx, ampEq: { ...fx.ampEq, enabled: !fx.ampEq.enabled } } };
+              }
+              if (fxParam === 'model' && isEdge) {
+                const nextModel = AMP_MODELS[(AMP_MODELS.indexOf(fx.ampEq.model) + 1) % AMP_MODELS.length];
+                return { ...ch, fxChain: { ...fx, ampEq: { ...fx.ampEq, model: nextModel } } };
+              }
+              if (fxParam === 'drive') {
+                return { ...ch, fxChain: { ...fx, ampEq: { ...fx.ampEq, drive: norm } } };
+              }
+              if (fxParam === 'midFreq') {
+                return { ...ch, fxChain: { ...fx, ampEq: { ...fx.ampEq, midFreq: norm } } };
+              }
+            }
+            if (fxSub === 'delay') {
+              if (fxParam === 'enabled' && isEdge) {
+                return { ...ch, fxChain: { ...fx, delay: { ...fx.delay, enabled: !fx.delay.enabled } } };
+              }
+              if (fxParam === 'delayMs') {
+                return {
+                  ...ch,
+                  fxChain: { ...fx, delay: { ...fx.delay, delayMs: Math.round(20 + norm * (1900 - 20)) } },
+                };
+              }
+              if (fxParam === 'feedback') {
+                return {
+                  ...ch,
+                  fxChain: { ...fx, delay: { ...fx.delay, feedback: Number((norm * 0.88).toFixed(2)) } },
+                };
+              }
+              if (fxParam === 'pingPong' && isEdge) {
+                return { ...ch, fxChain: { ...fx, delay: { ...fx.delay, pingPong: !fx.delay.pingPong } } };
+              }
+            }
+            if (fxSub === 'mod2') {
+              if (fxParam === 'enabled' && isEdge) {
+                return { ...ch, fxChain: { ...fx, mod2: { ...fx.mod2, enabled: !fx.mod2.enabled } } };
+              }
+              if (fxParam === 'type' && isEdge) {
+                const nextType = MOD2_TYPES[(MOD2_TYPES.indexOf(fx.mod2.type) + 1) % MOD2_TYPES.length];
+                return { ...ch, fxChain: { ...fx, mod2: { ...fx.mod2, type: nextType } } };
+              }
+              if (fxParam === 'rate') {
+                return { ...ch, fxChain: { ...fx, mod2: { ...fx.mod2, rate: norm } } };
+              }
+              if (fxParam === 'amount') {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    mod2: { ...fx.mod2, enabled: norm > 0 ? true : fx.mod2.enabled, amount: norm },
+                  },
+                };
+              }
+            }
+            if (fxSub === 'comp') {
+              if (fxParam === 'enabled' && isEdge) {
+                return { ...ch, fxChain: { ...fx, comp: { ...fx.comp, enabled: !fx.comp.enabled } } };
+              }
+              if (fxParam === 'amount') {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    comp: { ...fx.comp, enabled: norm > 0 ? true : fx.comp.enabled, amount: norm },
+                  },
+                };
+              }
+              if (fxParam === 'fast' && isEdge) {
+                return { ...ch, fxChain: { ...fx, comp: { ...fx.comp, fast: !fx.comp.fast } } };
+              }
+            }
+            if (fxSub === 'reverb') {
+              if (fxParam === 'enabled' && isEdge) {
+                return { ...ch, fxChain: { ...fx, reverb: { ...fx.reverb, enabled: !fx.reverb.enabled } } };
+              }
+              if (fxParam === 'type' && isEdge) {
+                const nextType = REVERB_TYPES[(REVERB_TYPES.indexOf(fx.reverb.type) + 1) % REVERB_TYPES.length];
+                return { ...ch, fxChain: { ...fx, reverb: { ...fx.reverb, type: nextType } } };
+              }
+              if (fxParam === 'dryWet') {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    reverb: { ...fx.reverb, enabled: norm > 0 ? true : fx.reverb.enabled, dryWet: norm },
+                  },
+                };
+              }
+              if (fxParam === 'bright' && isEdge) {
+                return { ...ch, fxChain: { ...fx, reverb: { ...fx.reverb, bright: !fx.reverb.bright } } };
+              }
+            }
+          }
+
+          return ch;
+        })
+      );
+    }
+  };
+
+  applyMappedControlRef.current = applyMappedControl;
+
+  const handleToggleSplitListen = (channelId: string, bound: 'lo' | 'hi') => {
+    if (masterMutedRef.current) return;
+    const ch = channelsRef.current.find((c) => c.id === channelId);
+    if (!ch || !ch.power) return;
+    setListeningSplit((prev) =>
+      prev && prev.channelId === channelId && prev.bound === bound ? null : { channelId, bound }
+    );
+  };
+
+  const handleCaptureSplitNote = (midiNote: number) => {
+    const targetSplit = listeningSplitRef.current;
+    if (!targetSplit) return;
+
+    const noteName = midiToNoteName(midiNote);
+    setChannels((prev) =>
+      prev.map((ch) => {
+        if (ch.id !== targetSplit.channelId || !ch.power) return ch;
+        if (targetSplit.bound === 'lo') {
+          const currentHi = noteNameToMidi(ch.splitHi);
+          return {
+            ...ch,
+            splitLo: noteName,
+            splitHi: midiNote > currentHi ? noteName : ch.splitHi,
+          };
+        } else {
+          const currentLo = noteNameToMidi(ch.splitLo);
+          return {
+            ...ch,
+            splitHi: noteName,
+            splitLo: midiNote < currentLo ? noteName : ch.splitLo,
+          };
+        }
+      })
+    );
+    setListeningSplit(null);
+  };
+
+  // Real Web MIDI Controller listener for device discovery, split key capture ("de - até"), and live playback
+  useEffect(() => {
+    const navWithMidi = navigator as Navigator & {
+      requestMIDIAccess?: (options?: { sysex?: boolean }) => Promise<MIDIAccess>;
+    };
+    if (!navWithMidi.requestMIDIAccess) {
+      setMidiAccessStatus('unsupported');
+      return;
+    }
+
+    let midiAccess: MIDIAccess | null = null;
+    const activeMidiNotes = new Map<
+      number,
+      Array<{ voiceId: string | null; channelId: string; playedMidi: number }>
+    >();
+
+    const onMidiMessage = (event: MIDIMessageEvent) => {
+      const inputId = (event.currentTarget as MIDIInput | null)?.id;
+      if (
+        selectedMidiDeviceIdRef.current !== 'all' &&
+        inputId &&
+        inputId !== selectedMidiDeviceIdRef.current
+      ) {
+        return;
+      }
+
+      const data = event.data;
+      if (!data || data.length < 2) return;
+
+      const status = data[0];
+      const command = status & 0xf0;
+      const midiCh = (status & 0x0f) + 1;
+      const d1 = data[1];
+      const d2 = data.length > 2 ? data[2] : 0;
+
+      const bindLearnMapping = (
+        sourceType: MidiMapping['sourceType'],
+        number: number,
+        norm: number,
+        isEdge: boolean
+      ) => {
+        const target = armedTargetRef.current;
+        if (!target) return false;
+        const newMapping: MidiMapping = {
+          controlId: target.controlId,
+          label: target.label,
+          kind: target.kind,
+          sourceType,
+          midiChannel: midiCh,
+          number,
+          deviceId: inputId,
+        };
+        setMidiMappings((prev) => ({ ...prev, [target.controlId]: newMapping }));
+        setArmedTarget(null);
+        setLastMappedControlId(target.controlId);
+        if (mappedFlashTimerRef.current) clearTimeout(mappedFlashTimerRef.current);
+        mappedFlashTimerRef.current = setTimeout(() => setLastMappedControlId(null), 1100);
+        applyMappedControlRef.current?.(target.controlId, norm, isEdge);
+        return true;
+      };
+
+      // Control Change (CC 0..127)
+      if (command === 0xb0) {
+        const cc = d1;
+        const norm = d2 / 127;
+        const ccKey = `${inputId || 'any'}:${midiCh}:${cc}`;
+        const prevVal = lastCcValuesRef.current.get(ccKey) ?? 0;
+        lastCcValuesRef.current.set(ccKey, d2);
+        const isRisingEdge = d2 >= 64 && prevVal < 64;
+
+        if (midiLearnActiveRef.current && armedTargetRef.current) {
+          bindLearnMapping('cc', cc, norm, isRisingEdge || d2 >= 64);
+          return;
+        }
+
+        const matched = Object.values(midiMappingsRef.current).filter(
+          (m) => m.sourceType === 'cc' && m.midiChannel === midiCh && m.number === cc
+        );
+        matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, isRisingEdge));
+        return;
+      }
+
+      // Pitch Bend (14-bit continuous)
+      if (command === 0xe0) {
+        const norm = ((d2 << 7) | d1) / 16383;
+        if (midiLearnActiveRef.current && armedTargetRef.current) {
+          if (Math.abs(norm - 0.5) > 0.03) {
+            bindLearnMapping('pitchbend', 0, norm, false);
+          }
+          return;
+        }
+        const matched = Object.values(midiMappingsRef.current).filter(
+          (m) => m.sourceType === 'pitchbend' && m.midiChannel === midiCh
+        );
+        matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, false));
+        return;
+      }
+
+      // Program Change (Preset / Trigger)
+      if (command === 0xc0) {
+        const program = d1;
+        if (midiLearnActiveRef.current && armedTargetRef.current) {
+          bindLearnMapping('program', program, 1, true);
+          return;
+        }
+        const matched = Object.values(midiMappingsRef.current).filter(
+          (m) => m.sourceType === 'program' && m.midiChannel === midiCh && m.number === program
+        );
+        matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, 1, true));
+        return;
+      }
+
+      const note = d1;
+      const velocity = d2;
+      const isNoteOn = command === 0x90 && velocity > 0;
+      const isNoteOff = command === 0x80 || (command === 0x90 && velocity === 0);
+
+      if (isNoteOn) {
+        if (listeningSplitRef.current) {
+          handleCaptureSplitNote(note);
+          return;
+        }
+
+        // Allow mapping drum pads / MIDI buttons sending Note On to toggles & triggers
+        if (
+          midiLearnActiveRef.current &&
+          armedTargetRef.current &&
+          armedTargetRef.current.kind !== 'continuous'
+        ) {
+          bindLearnMapping('note', note, velocity / 127, true);
+          return;
+        }
+
+        const mappedNoteTargets = Object.values(midiMappingsRef.current).filter(
+          (m) => m.sourceType === 'note' && m.midiChannel === midiCh && m.number === note
+        );
+        if (mappedNoteTargets.length > 0) {
+          mappedNoteTargets.forEach((m) =>
+            applyMappedControlRef.current?.(m.controlId, velocity / 127, true)
+          );
+          return;
+        }
+
+        if (masterMutedRef.current) return;
+
+        const currentChannels = channelsRef.current;
+        const soloActive = currentChannels.some((c) => c.solo && c.power);
+        const started: Array<{ voiceId: string | null; channelId: string; playedMidi: number }> = [];
+
+        currentChannels.forEach((ch) => {
+          const audible = ch.power && !ch.mute && (!soloActive || ch.solo);
+          if (!audible) return;
+          if (ch.midiChannel !== 'omni' && ch.midiChannel !== midiCh) return;
+          if (!isMidiInChannelSplit(note, ch.splitLo, ch.splitHi)) return;
+
+          const playedMidi = Math.max(0, Math.min(127, note + ch.octave * 12 + ch.transpose));
+          const freq = 440 * Math.pow(2, (playedMidi - 69) / 12);
+          const voiceId = audioEngine.noteOn(
+            ch.id,
+            playedMidi,
+            freq,
+            velocity,
+            ch.engineType,
+            ch.engineParams as Record<string, unknown>,
+            { volume: ch.volume, pan: ch.pan, audible: true }
+          );
+          started.push({ voiceId, channelId: ch.id, playedMidi });
+        });
+
+        if (started.length > 0) {
+          activeMidiNotes.set(note, started);
+        }
+      } else if (isNoteOff) {
+        const started = activeMidiNotes.get(note);
+        if (started) {
+          started.forEach(({ voiceId, channelId, playedMidi }) => {
+            audioEngine.noteOffVoice(voiceId, channelId, playedMidi);
+          });
+          activeMidiNotes.delete(note);
+        }
+      }
+    };
+
+    const syncDevicesAndBind = (access: MIDIAccess) => {
+      const devices: ConnectedMidiDevice[] = [];
+      access.inputs.forEach((input) => {
+        input.onmidimessage = onMidiMessage;
+        devices.push({
+          id: input.id,
+          name: input.name || 'Controlador MIDI',
+          manufacturer: input.manufacturer || '',
+          state: input.state === 'connected' ? 'connected' : 'disconnected',
+        });
+      });
+      setMidiDevices(devices);
+      setMidiAccessStatus('ready');
+    };
+
+    const scanMidi = () => {
+      navWithMidi
+        .requestMIDIAccess?.()
+        .then((access) => {
+          midiAccess = access;
+          syncDevicesAndBind(access);
+          access.onstatechange = () => syncDevicesAndBind(access);
+        })
+        .catch(() => {
+          setMidiAccessStatus('denied');
+        });
+    };
+
+    refreshMidiRef.current = scanMidi;
+    scanMidi();
+
+    return () => {
+      refreshMidiRef.current = null;
+      if (midiAccess) {
+        midiAccess.inputs.forEach((input) => {
+          input.onmidimessage = null;
+        });
+        midiAccess.onstatechange = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (storeFeedbackTimerRef.current) {
+        clearTimeout(storeFeedbackTimerRef.current);
+      }
+      if (mappedFlashTimerRef.current) {
+        clearTimeout(mappedFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (armedTarget) setArmedTarget(null);
+        else if (midiLearnActive) setMidiLearnActive(false);
+        else if (isStoring) setIsStoring(false);
+        else if (listeningSplit) setListeningSplit(null);
+        else if (isVst3Open) setIsVst3Open(false);
+        else if (pickerChannelId) setPickerChannelId(null);
+        else if (isTimbreManagerOpen) setIsTimbreManagerOpen(false);
+        else if (showFxDrawer) setShowFxDrawer(false);
+        else if (showPads) setShowPads(false);
+        else handlePanic();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [armedTarget, midiLearnActive, isStoring, listeningSplit, isVst3Open, pickerChannelId, isTimbreManagerOpen, showFxDrawer, showPads]);
+
+  const selectedChannel = channels.find((c) => c.id === selectedFxChannelId) || channels[0];
+  const pickerChannel = channels.find((c) => c.id === pickerChannelId) || null;
+  const anySolo = channels.some((c) => c.solo && c.power);
+  const mappedCount = Object.keys(midiMappings).length;
+
+  return (
+    <MidiLearnProvider
+      value={{
+        midiLearnActive,
+        armedTarget,
+        mappings: midiMappings,
+        lastMappedControlId,
+        armTarget: (target) => setArmedTarget(target),
+        clearMapping,
+      }}
+    >
+    <div className="flex flex-col h-screen w-screen overflow-hidden fluid-stage-bg text-slate-100">
+      {/* Hidden OS Folder Picker (supports selecting folders via webkitdirectory) */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        onChange={handleFolderSelected}
+        className="hidden"
+        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+      />
+
+      {/* Top Bar */}
+      <Header
+        presetName={presetName}
+        onChangePresetName={setPresetName}
+        activePresetSlot={activePresetSlot}
+        presetSlots={presetSlots}
+        onSelectPresetSlot={handleSelectPresetSlot}
+        onToggleStoreArm={handleToggleStoreArm}
+        isStoring={isStoring}
+        flashingPresetSlot={flashingPresetSlot}
+        showSidebar={showSidebar}
+        onToggleSidebar={() => setShowSidebar((v) => !v)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onPanic={handlePanic}
+        midiLearnActive={midiLearnActive}
+        setMidiLearnActive={setMidiLearnActive}
+        showKeyboard={showKeyboard}
+        onToggleKeyboard={() => setShowKeyboard((v) => !v)}
+        showPads={showPads}
+        onTogglePads={() => setShowPads((v) => !v)}
+        showFxDrawer={showFxDrawer}
+        onToggleFxDrawer={() => {
+          if (masterMuted) return;
+          setShowFxDrawer((v) => !v);
+        }}
+        onAddChannel={handleAddChannel}
+        canAddChannel={channels.length < 7}
+      />
+
+      {/* Flowchart Signal Lines from Piano Keys Icon to every Channel Card & MASTER */}
+      <FlowchartLines
+        channels={channels}
+        showSidebar={showSidebar}
+        containerRef={stageMainRef}
+        masterActive={!masterMuted}
+      />
+
+      {/* Main Stage Area: Toggleable Sidebar + 7 Channels (S-T-A-G-E-O-N) + Fixed 8th MASTER Card */}
+      <div className="flex-1 min-h-0 flex gap-3.5 px-4 pb-4 pt-5 overflow-hidden">
+        {showSidebar && (
+          <Sidebar
+            folders={timbreFolders}
+            onAddFolder={handleRequestAddFolder}
+            onManageTimbres={() => setIsTimbreManagerOpen(true)}
+          />
+        )}
+
+        <main
+          ref={stageMainRef}
+          className="flex-1 min-w-0 flex gap-2.5 lg:gap-3 overflow-x-auto overflow-y-hidden fluid-scroll items-stretch"
+        >
+          {channels.map((channel) => {
+            const isAudible = !masterMuted && channel.power && !channel.mute && (!anySolo || channel.solo);
+            return (
+              <ChannelStrip
+                key={channel.id}
+                channel={channel}
+                isAudible={isAudible}
+                masterMuted={masterMuted}
+                onUpdate={handleUpdateChannel}
+                onOpenTimbrePicker={(id) => {
+                  if (masterMuted || !channel.power) return;
+                  setPickerChannelId(id);
+                }}
+                onSelectFx={(id) => {
+                  if (masterMuted || !channel.power) return;
+                  if (selectedFxChannelId === id && showFxDrawer) {
+                    setShowFxDrawer(false);
+                  } else {
+                    setSelectedFxChannelId(id);
+                    setShowFxDrawer(true);
+                  }
+                }}
+                isFxSelected={showFxDrawer && selectedFxChannelId === channel.id}
+                listeningSplitBound={
+                  listeningSplit?.channelId === channel.id ? listeningSplit.bound : null
+                }
+                onToggleSplitListen={handleToggleSplitListen}
+              />
+            );
+          })}
+
+          {/* Fixed 8th Card: MASTER */}
+          <MasterStrip
+            masterVolume={masterVolume}
+            masterMuted={masterMuted}
+            onChangeMasterVolume={setMasterVolume}
+            onToggleMasterMute={() => setMasterMuted((m) => !m)}
+            onOpenVst3={() => setIsVst3Open(true)}
+            vstPlugins={vstPlugins}
+          />
+        </main>
+      </div>
+
+      {/* Collapsible Virtual Keyboard */}
+      {showKeyboard && (
+        <div className="shrink-0 relative z-30">
+          <VirtualKeyboard
+            channels={channels}
+            anySolo={anySolo}
+            masterMuted={masterMuted}
+            isLearningSplit={Boolean(listeningSplit)}
+            onCaptureSplitNote={handleCaptureSplitNote}
+          />
+        </div>
+      )}
+
+      {/* Floating MIDI Learn Action Bar (only visible while MIDI Mapping mode is active) */}
+      {midiLearnActive && (
+        <div className="fixed top-[74px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#070f1e]/95 border border-amber-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(245,158,11,0.22)] backdrop-blur-xl text-xs select-none">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              armedTarget ? 'bg-amber-400 animate-ping' : 'bg-amber-400'
+            }`}
+          />
+          <span className="font-medium text-amber-100 whitespace-nowrap">
+            {armedTarget
+              ? `Movimente o controle no controlador MIDI para: ${armedTarget.label}`
+              : 'Mapeamento MIDI ativo — clique em qualquer controle para mapear'}
+          </span>
+
+          {armedTarget && midiMappings[armedTarget.controlId] && (
+            <button
+              type="button"
+              onClick={() => {
+                clearMapping(armedTarget.controlId);
+                setArmedTarget(null);
+              }}
+              className="px-2 py-0.5 rounded-md bg-red-500/20 hover:bg-red-500/35 border border-red-400/45 text-red-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+            >
+              Remover ({formatMidiMappingBadge(midiMappings[armedTarget.controlId])})
+            </button>
+          )}
+
+          {mappedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setMidiMappings({});
+                setArmedTarget(null);
+              }}
+              className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-slate-300 hover:text-white text-[11px] cursor-pointer whitespace-nowrap"
+            >
+              Limpar ({mappedCount})
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setMidiLearnActive(false)}
+            className="px-2.5 py-0.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] cursor-pointer whitespace-nowrap"
+          >
+            Concluir
+          </button>
+        </div>
+      )}
+
+      {/* Centered Continuos Drum Pads (2 em 1) Modal Card */}
+      {showPads && (
+        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-40">
+          <ContinuousPadStrip
+            pads={pads}
+            drumPads={drumPads}
+            masterMuted={masterMuted}
+            lastDrumHit={lastDrumHit}
+            onUpdate={setPads}
+            onUpdateDrumPads={setDrumPads}
+            onClose={() => setShowPads(false)}
+          />
+        </div>
+      )}
+
+      {/* Floating Layer FX & Engine Editor Drawer */}
+      <EffectsDrawer
+        channel={selectedChannel}
+        channels={channels}
+        masterMuted={masterMuted}
+        onSelectChannel={(id) => setSelectedFxChannelId(id)}
+        onUpdateChannel={handleUpdateChannel}
+        isOpen={showFxDrawer}
+        onClose={() => setShowFxDrawer(false)}
+      />
+
+      {/* Dedicated Gerenciar Timbres Modal (NO audio settings) */}
+      <TimbreManagerModal
+        isOpen={isTimbreManagerOpen}
+        onClose={() => setIsTimbreManagerOpen(false)}
+        folders={timbreFolders}
+        onAddFolder={handleRequestAddFolder}
+        onRemoveFolder={handleRemoveFolder}
+      />
+
+      {/* Channel '+' Timbre Picker Modal */}
+      <TimbrePickerModal
+        isOpen={Boolean(pickerChannel)}
+        onClose={() => setPickerChannelId(null)}
+        channelName={pickerChannel?.name || ''}
+        initialCategory={pickerChannel?.categoryId}
+        folders={timbreFolders}
+        onSelectTimbre={(entry) => {
+          if (pickerChannel) {
+            handleSelectTimbreForChannel(pickerChannel.id, entry);
+          }
+        }}
+        onAddFolder={handleRequestAddFolder}
+        onClearChannel={() => {
+          if (pickerChannel) {
+            handleClearChannel(pickerChannel.id);
+          }
+        }}
+      />
+
+      {/* Audio / MIDI Settings Modal (accessed exclusively by the gear icon) */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        audioSettings={audioSettings}
+        onUpdateAudioSettings={setAudioSettings}
+        channels={channels}
+        onUpdateChannel={handleUpdateChannel}
+        midiDevices={midiDevices}
+        selectedMidiDeviceId={selectedMidiDeviceId}
+        onSelectMidiDevice={setSelectedMidiDeviceId}
+        midiAccessStatus={midiAccessStatus}
+        onRefreshMidi={() => refreshMidiRef.current?.()}
+      />
+
+      {/* VST3 Host Rack Modal (opened from the MASTER card VST3 button) */}
+      <Vst3Modal
+        isOpen={isVst3Open}
+        onClose={() => setIsVst3Open(false)}
+        vstPlugins={vstPlugins}
+        onAddVstPlugin={(plugin) => setVstPlugins((prev) => [...prev, plugin])}
+        onToggleBypass={(id) =>
+          setVstPlugins((prev) =>
+            prev.map((p) => (p.id === id ? { ...p, bypassed: !p.bypassed } : p))
+          )
+        }
+        onChangeMix={(id, mix) =>
+          setVstPlugins((prev) => prev.map((p) => (p.id === id ? { ...p, mix } : p)))
+        }
+        onRemoveVstPlugin={(id) =>
+          setVstPlugins((prev) => prev.filter((p) => p.id !== id))
+        }
+      />
+    </div>
+    </MidiLearnProvider>
+  );
+}
