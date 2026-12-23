@@ -105,7 +105,7 @@ private:
         juce::dsp::StateVariableTPTFilter<float> filter;
         juce::dsp::Compressor<float> compressor;
         juce::dsp::Chorus<float> chorus;
-        juce::dsp::Reverb reverb;
+        juce::Reverb reverb;
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayL { 96000 };
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayR { 96000 };
         juce::AudioBuffer<float> scratch;

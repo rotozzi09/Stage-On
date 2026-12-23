@@ -37,7 +37,8 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
 
         bus.compressor.prepare(stereoSpec);
         bus.chorus.prepare(stereoSpec);
-        bus.reverb.prepare(stereoSpec);
+        bus.reverb.setSampleRate(currentSampleRate);
+        bus.reverb.reset();
 
         bus.delayL.prepare(stereoSpec);
         bus.delayR.prepare(stereoSpec);
