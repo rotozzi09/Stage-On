@@ -100,6 +100,7 @@ target_sources(StageOn
 
 if(MSVC)
     set_source_files_properties(Source/stb_vorbis_impl.c PROPERTIES COMPILE_OPTIONS "/W0")
+    target_compile_options(StageOn PRIVATE /WX-)
 else()
     set_source_files_properties(Source/stb_vorbis_impl.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()

@@ -48,7 +48,7 @@ jobs:
         run: cmake -S native-juce -B build-mac -G Xcode
 
       - name: Build Native macOS Targets (Release)
-        run: cmake --build build-mac --config Release -j 4
+        run: cmake --build build-mac --config Release --verbose
 
       - name: Package Standalone, AU & VST3 into Universal DMG
         run: |
@@ -115,7 +115,7 @@ jobs:
 
       - name: Build Native Windows Targets (Release)
         shell: bash
-        run: cmake --build build-win --config Release
+        run: cmake --build build-win --config Release --verbose
 
       - name: Verify Windows Build Outputs
         shell: bash
