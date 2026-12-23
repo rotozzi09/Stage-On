@@ -174,9 +174,9 @@ private:
         int delaySamplesRemaining = 0;
         int holdSamplesRemaining = 0;
         float attackStep = 0.01f;
-        float decayStep = 0.0005f;
+        float decayCoeff = 0.9995f;
         float sustainLevel = 1.0f;
-        float releaseStep = 0.0001f;
+        float releaseCoeff = 0.9995f;
 
         uint64_t ageCounter = 0;
         std::shared_ptr<const SampleBufferAsset> asset;
@@ -199,6 +199,9 @@ private:
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayL { 192000 };
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayR { 192000 };
         juce::AudioBuffer<float> scratch;
+        bool chorusWasActive = false;
+        bool reverbWasActive = false;
+        bool delayWasActive = false;
         std::atomic<float> peakL { 0.0f };
         std::atomic<float> peakR { 0.0f };
     };

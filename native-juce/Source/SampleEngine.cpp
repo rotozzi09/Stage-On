@@ -412,6 +412,9 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
         bus.delayR.setMaximumDelayInSamples(maxDelay);
 
         bus.scratch.setSize(2, currentBlockSize, false, true, true);
+        bus.chorusWasActive = false;
+        bus.reverbWasActive = false;
+        bus.delayWasActive = false;
         applyChannelDspParams(i);
     }
 
@@ -439,6 +442,9 @@ void SampleEngine::release()
         bus.reverb.reset();
         bus.delayL.reset();
         bus.delayR.reset();
+        bus.chorusWasActive = false;
+        bus.reverbWasActive = false;
+        bus.delayWasActive = false;
     }
     padFilter.reset();
     masterLimiter.reset();
@@ -460,6 +466,14 @@ void SampleEngine::clearChannelAudio(int channelIndex)
             if (v.active && !v.isDrum && v.channelIndex == channelIndex && v.generation == gen)
                 v.stage = EnvStage::Release;
         }
+        auto& bus = channelBuses[static_cast<size_t>(channelIndex)];
+        bus.reverb.reset();
+        bus.delayL.reset();
+        bus.delayR.reset();
+        bus.chorus.reset();
+        bus.chorusWasActive = false;
+        bus.reverbWasActive = false;
+        bus.delayWasActive = false;
     }
     oldInst.reset();
 }
@@ -563,22 +577,40 @@ void SampleEngine::applyChannelDspParams(int ch)
     bus.compressor.setAttack(cfg.compFast ? 2.5f : 18.0f);
     bus.compressor.setRelease(140.0f);
 
+    const float chorusWet = cfg.fxEnabled ? std::clamp(cfg.chorusWet, 0.0f, 1.0f) : 0.0f;
+    const bool chorusActive = chorusWet > 0.001f;
     bus.chorus.setRate(1.2f);
     bus.chorus.setDepth(0.25f);
-    bus.chorus.setMix(cfg.fxEnabled ? std::clamp(cfg.chorusWet, 0.0f, 1.0f) : 0.0f);
+    bus.chorus.setMix(chorusWet);
+    if (bus.chorusWasActive && !chorusActive)
+        bus.chorus.reset();
+    bus.chorusWasActive = chorusActive;
 
+    const float revWet = cfg.fxEnabled ? std::clamp(cfg.reverbWet, 0.0f, 1.0f) : 0.0f;
+    const bool revActive = revWet > 0.001f;
     juce::Reverb::Parameters revParams;
-    revParams.roomSize = 0.65f;
-    revParams.damping = 0.45f;
-    revParams.wetLevel = cfg.fxEnabled ? std::clamp(cfg.reverbWet, 0.0f, 1.0f) * 0.6f : 0.0f;
-    revParams.dryLevel = 1.0f;
-    revParams.width = 1.0f;
+    revParams.roomSize = 0.45f + revWet * 0.30f;
+    revParams.damping = 0.55f;
+    revParams.wetLevel = (revWet * revWet) * 0.38f;
+    revParams.dryLevel = 1.0f - revWet * 0.25f;
+    revParams.width = 0.90f;
     bus.reverb.setParameters(revParams);
+    if (bus.reverbWasActive && !revActive)
+        bus.reverb.reset();
+    bus.reverbWasActive = revActive;
 
+    const float delayWet = cfg.fxEnabled ? std::clamp(cfg.delayWet, 0.0f, 1.0f) : 0.0f;
+    const bool delayActive = delayWet > 0.001f;
     const float delaySamples = static_cast<float>(
         std::clamp(cfg.delayMs / 1000.0, 0.02, 1.9) * currentSampleRate);
     bus.delayL.setDelay(delaySamples);
     bus.delayR.setDelay(cfg.delayPingPong ? delaySamples * 1.25f : delaySamples);
+    if (bus.delayWasActive && !delayActive)
+    {
+        bus.delayL.reset();
+        bus.delayR.reset();
+    }
+    bus.delayWasActive = delayActive;
 }
 
 void SampleEngine::setMasterVolume(float volume)
@@ -645,7 +677,9 @@ void SampleEngine::spawnInstrumentVoices(int channelIndex,
             && existing.midiNote == midiNoteForOff)
         {
             existing.stage = EnvStage::Release;
-            existing.releaseStep = static_cast<float>(1.0 / std::max(1.0, currentSampleRate * 0.04));
+            existing.releaseCoeff = std::min(
+                0.999995f,
+                static_cast<float>(std::exp(-6.907755278982137 / std::max(1.0, currentSampleRate * 0.035))));
         }
     }
 
@@ -710,8 +744,12 @@ void SampleEngine::spawnInstrumentVoices(int channelIndex,
         slot->holdSamplesRemaining = static_cast<int>(z->holdSec * currentSampleRate);
         slot->attackStep = static_cast<float>(1.0 / std::max(1.0, static_cast<double>(z->attackSec) * currentSampleRate));
         slot->sustainLevel = std::clamp(z->sustainLevel, 0.0001f, 1.0f);
-        slot->decayStep = static_cast<float>((1.0 - static_cast<double>(slot->sustainLevel)) / std::max(1.0, static_cast<double>(z->decaySec) * currentSampleRate));
-        slot->releaseStep = static_cast<float>(1.0 / std::max(1.0, static_cast<double>(z->releaseSec) * currentSampleRate));
+        slot->decayCoeff = std::min(
+            0.999995f,
+            static_cast<float>(std::exp(-6.907755278982137 / std::max(1.0, static_cast<double>(z->decaySec) * currentSampleRate))));
+        slot->releaseCoeff = std::min(
+            0.999995f,
+            static_cast<float>(std::exp(-6.907755278982137 / std::max(1.0, static_cast<double>(z->releaseSec) * currentSampleRate))));
 
         slot->stage = slot->delaySamplesRemaining > 0 ? EnvStage::Delay : EnvStage::Attack;
         slot->envGain = 0.0f;
@@ -959,8 +997,8 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
                             v.stage = EnvStage::Decay;
                         break;
                     case EnvStage::Decay:
-                        v.envGain -= v.decayStep;
-                        if (v.envGain <= v.sustainLevel)
+                        v.envGain = v.sustainLevel + (v.envGain - v.sustainLevel) * v.decayCoeff;
+                        if (v.envGain - v.sustainLevel <= 0.0005f)
                         {
                             v.envGain = v.sustainLevel;
                             v.stage = EnvStage::Sustain;
@@ -969,9 +1007,10 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
                     case EnvStage::Sustain:
                         break;
                     case EnvStage::Release:
-                        v.envGain -= v.releaseStep;
-                        if (v.envGain <= 0.0f)
+                        v.envGain *= v.releaseCoeff;
+                        if (v.envGain <= 0.0005f)
                         {
+                            v.envGain = 0.0f;
                             v.active = false;
                             retireAssetRT(v.asset);
                             s = targetLen;
@@ -994,7 +1033,7 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         float* chL = bus.scratch.getWritePointer(0);
         float* chR = bus.scratch.getWritePointer(1);
 
-        const float delayWet = cfg.fxEnabled ? std::clamp(cfg.delayWet, 0.0f, 1.0f) * 0.6f : 0.0f;
+        const float delayWet = cfg.fxEnabled ? std::clamp(cfg.delayWet, 0.0f, 1.0f) * 0.45f : 0.0f;
         const float fb = std::clamp(cfg.delayFeedback, 0.0f, 0.85f);
         const float driveK = 1.0f + (cfg.fxEnabled ? std::clamp(cfg.drive, 0.0f, 1.0f) : 0.0f) * 12.0f;
         const float driveNorm = std::tanh(driveK);
