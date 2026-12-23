@@ -15,6 +15,7 @@ interface TimbrePickerModalProps {
   folders: TimbreFolder[];
   onSelectTimbre: (entry: TimbreFileEntry) => void;
   onAddFolder: (categoryId: TimbreCategoryId) => void;
+  onPickNativeFile?: (categoryId: TimbreCategoryId) => void;
   onClearChannel: () => void;
 }
 
@@ -26,6 +27,7 @@ export const TimbrePickerModal: React.FC<TimbrePickerModalProps> = ({
   folders,
   onSelectTimbre,
   onAddFolder,
+  onPickNativeFile,
   onClearChannel,
 }) => {
   const [activeCat, setActiveCat] = useState<TimbreCategoryId>(initialCategory || 'pianos');
@@ -112,13 +114,27 @@ export const TimbrePickerModal: React.FC<TimbrePickerModalProps> = ({
               <span className="text-xs font-semibold text-slate-200">
                 {activeCategoryMeta.label}
               </span>
-              <button
-                onClick={() => onAddFolder(activeCat)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 text-xs font-medium transition-colors"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                <span>Adicionar pasta</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {onPickNativeFile && (
+                  <button
+                    onClick={() => {
+                      onPickNativeFile(activeCat);
+                      onClose();
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 text-xs font-medium transition-colors"
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    <span>Abrir arquivo nativo</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => onAddFolder(activeCat)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 text-xs font-medium transition-colors"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Adicionar pasta</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto fluid-scroll p-4 space-y-1.5">

@@ -7,14 +7,10 @@ on:
       - master
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build-macos:
     name: macOS Universal (Standalone + AU + VST3 DMG)
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository
@@ -49,17 +45,29 @@ jobs:
           print('Created', out_zip, 'size=', os.path.getsize(out_zip))"
 
       - name: Configure CMake (Xcode Universal Binary)
-        run: cmake -S native-juce -B build-mac -G Xcode
+        run: |
+          xattr -rc native-juce dist || true
+          cmake -S native-juce -B build-mac -G Xcode \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="12.0" \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY=""
 
       - name: Build Native macOS Targets (Release)
-        run: cmake --build build-mac --config Release -j 4
+        run: cmake --build build-mac --config Release --parallel 4
 
       - name: Package Standalone, AU & VST3 into Universal DMG
         run: |
+          set -euo pipefail
+          rm -rf stageon-mac-dist Stage-On-macOS-Universal.dmg
           mkdir -p stageon-mac-dist
           cp -R build-mac/*_artefacts/Release/Standalone/*.app stageon-mac-dist/
           cp -R build-mac/*_artefacts/Release/AU/*.component stageon-mac-dist/
           cp -R build-mac/*_artefacts/Release/VST3/*.vst3 stageon-mac-dist/
+          xattr -cr stageon-mac-dist || true
+          for bundle in stageon-mac-dist/*.app stageon-mac-dist/*.component stageon-mac-dist/*.vst3; do
+            codesign --force --deep --sign - "$bundle"
+          done
           ls -la stageon-mac-dist
           hdiutil create \
             -volname "Stage On" \

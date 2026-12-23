@@ -1,23 +1,23 @@
 #pragma once
 
+#include "SoundFontLoader.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
 
 #include <array>
 #include <atomic>
+#include <cstdint>
+#include <deque>
+#include <list>
+#include <map>
 #include <memory>
 #include <vector>
 
 namespace stageon
 {
-struct SampleBufferAsset
-{
-    juce::AudioBuffer<float> buffer;
-    double sampleRate = 44100.0;
-    juce::String fileName;
-};
-
 struct ChannelConfig
 {
     bool power = true;
@@ -44,26 +44,55 @@ struct ChannelConfig
     float chorusWet = 0.0f;
 };
 
-class SampleEngine
+struct LoadSummary
+{
+    bool ok = false;
+    juce::String status = "failed"; // "loading" | "loaded" | "failed"
+    juce::String target;            // "channel" | "drum" | "pad"
+    int targetIndex = -1;
+    juce::String libraryId;
+    juce::String fileName;
+    juce::String format;
+    juce::String bankName;
+    juce::String presetName;
+    int bank = 0;
+    int preset = 0;
+    bool has24Bit = false;
+    int zoneCount = 0;
+    std::vector<Sf2PresetInfo> availablePresets;
+    juce::String error;
+};
+
+class SampleEngine final : private juce::Thread
 {
 public:
     static constexpr int kNumChannels = 7;
     static constexpr int kNumDrumPads = 16;
-    static constexpr int kMaxVoices = 64;
+    static constexpr int kMaxVoices = 128;
+    static constexpr size_t kMaxLruCacheBytes = 512ull * 1024ull * 1024ull; // 512 MB
 
     SampleEngine();
+    ~SampleEngine() override;
 
     void prepare(double sampleRate, int maxBlockSize);
     void release();
 
-    bool loadChannelAudioFile(int channelIndex, const juce::File& file);
+    // Asynchronous background-thread loading (never blocks message or audio threads)
+    void requestLoadChannelFile(int channelIndex, const juce::String& libraryId, const juce::File& file,
+                                int targetBank = -1, int targetPreset = -1);
+    void requestLoadChannelByLibraryId(int channelIndex, const juce::String& libraryId,
+                                       int targetBank = -1, int targetPreset = -1);
+    void requestLoadChannelFromMemory(int channelIndex, juce::MemoryBlock data, const juce::String& fileName);
+
+    void requestLoadDrumPadFromMemory(int padIndex, juce::MemoryBlock data, const juce::String& fileName);
+    void requestLoadContinuousPadFromMemory(juce::MemoryBlock data, const juce::String& fileName);
+
+    std::vector<LoadSummary> drainLoadEvents();
+
     void clearChannelAudio(int channelIndex);
-
-    bool loadDrumPadAudioFile(int padIndex, const juce::File& file);
     void clearDrumPadAudio(int padIndex);
-
-    bool loadContinuousPadAudioFile(const juce::File& file);
     void clearContinuousPadAudio();
+    void setContinuousPadState(bool enabled, int rootMidiNote, float volume01, float cutoffHz, float shimmer01, int toneMode);
 
     void setChannelConfig(int channelIndex, const ChannelConfig& cfg);
     void setMasterVolume(float volume);
@@ -82,22 +111,83 @@ public:
 
     std::pair<float, float> getChannelLevels(int channelIndex) const;
     std::pair<float, float> getMasterLevels() const;
+    std::pair<float, float> getDrumLevels() const;
+    std::pair<float, float> getPadLevels() const;
+
+    juce::AudioFormatManager& getFormatManager() { return formatManager; }
 
 private:
+    enum class JobKind { File, LibraryPreset, Memory };
+    enum class JobTarget { Channel, Drum, Pad };
+
+    struct LoadJob
+    {
+        JobKind kind = JobKind::File;
+        JobTarget target = JobTarget::Channel;
+        int index = 0;
+        juce::String libraryId;
+        juce::File file;
+        juce::String fileName;
+        juce::MemoryBlock bytes;
+        int targetBank = -1;
+        int targetPreset = -1;
+    };
+
+    struct LruEntry
+    {
+        juce::String key;
+        std::shared_ptr<const LoadedInstrument> instrument;
+        size_t bytes = 0;
+    };
+
+    enum class EnvStage
+    {
+        Delay,
+        Attack,
+        Hold,
+        Decay,
+        Sustain,
+        Release
+    };
+
     struct Voice
     {
         bool active = false;
-        bool releasing = false;
         bool isDrum = false;
         int channelIndex = 0;
         int generation = 0;
         int midiNote = 60;
         double position = 0.0;
         double increment = 1.0;
+
+        bool loopEnabled = false;
+        int loopStart = 0;
+        int loopEnd = 0;
+
         float velocityGain = 1.0f;
+        float zoneGain = 1.0f;
+        float panL = 1.0f;
+        float panR = 1.0f;
+
+        EnvStage stage = EnvStage::Attack;
         float envGain = 0.0f;
+        int delaySamplesRemaining = 0;
+        int holdSamplesRemaining = 0;
+        float attackStep = 0.01f;
+        float decayStep = 0.0005f;
+        float sustainLevel = 1.0f;
         float releaseStep = 0.0001f;
+
+        uint64_t ageCounter = 0;
         std::shared_ptr<const SampleBufferAsset> asset;
+    };
+
+    struct PadVoice
+    {
+        bool active = false;
+        double position = 0.0;
+        double increment = 1.0;
+        float gain = 0.35f;
     };
 
     struct ChannelBusDsp
@@ -106,26 +196,71 @@ private:
         juce::dsp::Compressor<float> compressor;
         juce::dsp::Chorus<float> chorus;
         juce::Reverb reverb;
-        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayL { 96000 };
-        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayR { 96000 };
+        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayL { 192000 };
+        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayR { 192000 };
         juce::AudioBuffer<float> scratch;
         std::atomic<float> peakL { 0.0f };
         std::atomic<float> peakR { 0.0f };
     };
 
-    std::shared_ptr<const SampleBufferAsset> decodeFileToAsset(const juce::File& file);
+    void run() override;
+    void enqueueJob(LoadJob job);
+    void processJob(const LoadJob& job);
+    void pushLoadEvent(LoadSummary summary);
+    std::shared_ptr<const LoadedInstrument> cacheLookupLocked(const juce::String& key);
+    void cacheInsertLocked(const juce::String& key, std::shared_ptr<const LoadedInstrument> inst);
+    void collectRetiredAssets();
+
+    void spawnInstrumentVoices(int channelIndex,
+                               int midiNoteForOff,
+                               int pitchMidiNote,
+                               float velocity01,
+                               const std::shared_ptr<const LoadedInstrument>& instrument);
+    Voice* allocateVoiceSlot();
     void applyChannelDspParams(int ch);
+    void rebuildPadVoicesLocked();
+    void retireAssetRT(std::shared_ptr<const SampleBufferAsset>& asset);
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;
+    uint64_t voiceAgeSeq = 0;
 
     juce::AudioFormatManager formatManager;
     juce::SpinLock stateLock;
 
+    // Background loader & LRU cache
+    juce::CriticalSection jobLock;
+    std::deque<LoadJob> jobQueue;
+    juce::CriticalSection eventLock;
+    std::vector<LoadSummary> loadEvents;
+
+    juce::CriticalSection cacheLock;
+    std::map<juce::String, juce::File> libraryFiles;
+    std::list<LruEntry> lruList;
+    std::map<juce::String, std::list<LruEntry>::iterator> lruIndex;
+    size_t lruTotalBytes = 0;
+
+    // Fixed ring buffer to move expired shared_ptrs OFF the audio thread so deallocation happens on worker thread
+    static constexpr size_t kRetireCapacity = 256;
+    std::array<std::shared_ptr<const SampleBufferAsset>, kRetireCapacity> retireQueue;
+    size_t retireWriteIdx = 0;
+
     std::array<ChannelConfig, kNumChannels> configs;
-    std::array<std::shared_ptr<const SampleBufferAsset>, kNumChannels> channelAssets;
+    std::array<std::shared_ptr<const LoadedInstrument>, kNumChannels> channelInstruments;
     std::array<std::shared_ptr<const SampleBufferAsset>, kNumDrumPads> drumAssets;
+
+    // Continuous Pad state
     std::shared_ptr<const SampleBufferAsset> continuousPadAsset;
+    bool padEnabled = false;
+    int padRootMidi = 60;
+    float padVolume = 0.55f;
+    float padCutoffHz = 2400.0f;
+    float padShimmer = 0.25f;
+    int padToneMode = 0;
+    float padEnvGain = 0.0f;
+    std::array<PadVoice, 4> padVoices;
+    juce::dsp::StateVariableTPTFilter<float> padFilter;
+    juce::AudioBuffer<float> padScratch;
 
     std::array<Voice, kMaxVoices> voices;
     std::array<ChannelBusDsp, kNumChannels> channelBuses;
@@ -138,5 +273,9 @@ private:
     std::atomic<float> drumVolume { 0.85f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
+    std::atomic<float> drumPeakL { 0.0f };
+    std::atomic<float> drumPeakR { 0.0f };
+    std::atomic<float> padPeakL { 0.0f };
+    std::atomic<float> padPeakR { 0.0f };
 };
 } // namespace stageon

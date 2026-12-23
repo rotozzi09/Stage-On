@@ -37,6 +37,7 @@ import { Vst3Modal } from './components/Vst3Modal';
 import { FlowchartLines } from './components/FlowchartLines';
 import { audioEngine } from './audioEngine';
 import { midiToNoteName, noteNameToMidi, isMidiInChannelSplit } from './utils/midiNotes';
+import { isNativeJuce, nativePickTimbreFile } from './utils/nativeBridge';
 
 const SUPPORTED_TIMBRE_EXTENSIONS = new Set([
   'sf2',
@@ -353,6 +354,44 @@ export default function App() {
     bufferSizes: [64, 128, 256, 512, 1024],
   });
 
+  const [loadErrorToast, setLoadErrorToast] = useState<string | null>(null);
+  const loadErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showLoadError = (msg: string) => {
+    setLoadErrorToast(msg);
+    if (loadErrorTimerRef.current) clearTimeout(loadErrorTimerRef.current);
+    loadErrorTimerRef.current = setTimeout(() => setLoadErrorToast(null), 6500);
+  };
+
+  useEffect(() => {
+    return audioEngine.onLoadEvent((ev) => {
+      if (ev.status === 'failed' && ev.error) {
+        showLoadError(ev.error);
+        return;
+      }
+      if (ev.status === 'loaded' && ev.target === 'channel' && typeof ev.targetIndex === 'number') {
+        const chId = `ch${ev.targetIndex + 1}`;
+        const fmtTag = (ev.format || '').toUpperCase();
+        const extra = ev.has24Bit ? `${fmtTag} 24-bit` : fmtTag;
+        const zoneLabel = ev.zoneCount && ev.zoneCount > 1 ? ` · ${ev.zoneCount}z` : '';
+        const presetLabel = ev.presetName
+          ? `${ev.presetName}${extra ? ` (${extra}${zoneLabel})` : ''}`
+          : `${extra}${zoneLabel}`;
+
+        setChannels((prev) =>
+          prev.map((c) =>
+            c.id === chId
+              ? {
+                  ...c,
+                  presetName: presetLabel || c.presetName,
+                }
+              : c
+          )
+        );
+      }
+    });
+  }, []);
+
   const handleUpdateChannel = (updated: ChannelState) => {
     if (masterMutedRef.current) return;
     setChannels((prev) =>
@@ -461,7 +500,86 @@ export default function App() {
       )
     );
 
-    await audioEngine.loadChannelFile(channelId, entry.file);
+    if (entry.nativeId) {
+      const res = await audioEngine.loadChannelNativeById(channelId, entry.nativeId);
+      if (!res.ok) {
+        showLoadError(res.error || `Falha ao carregar ${entry.fileName}.`);
+      }
+      return;
+    }
+
+    const ok = await audioEngine.loadChannelFile(channelId, entry.file);
+    if (!ok) {
+      const err = audioEngine.getLastLoadError();
+      if (err) showLoadError(err);
+    }
+  };
+
+  const handlePickNativeTimbreForChannel = async (channelId: string, categoryId: TimbreCategoryId) => {
+    const chIdx = Math.max(0, Math.min(6, (Number(channelId.replace('ch', '')) || 1) - 1));
+    const res = await nativePickTimbreFile(chIdx);
+    if (res.cancelled) return;
+    if (!res.ok) {
+      showLoadError(res.error || 'Nao foi possivel carregar o timbre selecionado.');
+      return;
+    }
+
+    const fileName = res.fileName || res.presetName || 'Timbre nativo';
+    const ext = (res.format || fileName.split('.').pop() || 'wav').toLowerCase();
+    const displayName = res.presetName || fileName.replace(/\.[^/.]+$/, '');
+    const categoryMeta = TIMBRE_CATEGORIES.find((c) => c.id === categoryId);
+    const libId = res.id || `native-${Date.now()}`;
+
+    const entry: TimbreFileEntry = {
+      id: libId,
+      nativeId: libId,
+      name: displayName,
+      fileName,
+      relativePath: fileName,
+      extension: ext,
+      folderId: `native-folder-${categoryId}`,
+      categoryId,
+    };
+
+    setTimbreFolders((prev) => {
+      const folderId = `native-folder-${categoryId}`;
+      const existing = prev.find((f) => f.id === folderId);
+      if (existing) {
+        const deduped = existing.files.filter((f) => f.nativeId !== libId);
+        return prev.map((f) =>
+          f.id === folderId ? { ...f, files: [entry, ...deduped] } : f
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: folderId,
+          name: 'Arquivos Nativos',
+          categoryId,
+          files: [entry],
+          addedAt: Date.now(),
+        },
+      ];
+    });
+
+    setChannels((prev) =>
+      prev.map((c) =>
+        c.id === channelId && c.power
+          ? {
+              ...c,
+              name: displayName,
+              presetName: categoryMeta?.shortLabel || ext.toUpperCase(),
+              categoryId,
+              engineType: 'sample',
+              engineParams: {
+                ...c.engineParams,
+                sampleFile: fileName,
+                imagePath: categoryMeta?.wallpaper,
+              },
+            }
+          : c
+      )
+    );
   };
 
   const handleClearChannel = (channelId: string) => {
@@ -590,7 +708,9 @@ export default function App() {
           exactFolderMatch ||
           timbreFolders.flatMap((f) => f.files).find((entry) => entry.fileName === sampleFile);
 
-        if (fallbackMatch?.file) {
+        if (fallbackMatch?.nativeId) {
+          await audioEngine.loadChannelNativeById(ch.id, fallbackMatch.nativeId);
+        } else if (fallbackMatch?.file) {
           await audioEngine.loadChannelFile(ch.id, fallbackMatch.file);
         } else {
           audioEngine.clearChannelBuffer(ch.id);
@@ -1407,6 +1527,15 @@ export default function App() {
           }
         }}
         onAddFolder={handleRequestAddFolder}
+        onPickNativeFile={
+          isNativeJuce()
+            ? (catId) => {
+                if (pickerChannel) {
+                  handlePickNativeTimbreForChannel(pickerChannel.id, catId);
+                }
+              }
+            : undefined
+        }
         onClearChannel={() => {
           if (pickerChannel) {
             handleClearChannel(pickerChannel.id);
@@ -1447,6 +1576,20 @@ export default function App() {
           setVstPlugins((prev) => prev.filter((p) => p.id !== id))
         }
       />
+      {loadErrorToast && (
+        <div
+          role="alert"
+          className="fixed bottom-4 right-4 z-[80] max-w-md px-4 py-3 rounded-xl bg-[#1a0b12]/95 border border-red-400/50 text-red-100 text-xs shadow-2xl flex items-start gap-3"
+        >
+          <span className="leading-relaxed flex-1">{loadErrorToast}</span>
+          <button
+            onClick={() => setLoadErrorToast(null)}
+            className="text-red-300 hover:text-white font-semibold shrink-0"
+          >
+            OK
+          </button>
+        </div>
+      )}
     </div>
     </MidiLearnProvider>
   );

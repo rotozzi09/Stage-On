@@ -79,6 +79,7 @@ export interface TimbreFileEntry {
   folderId: string;
   categoryId: TimbreCategoryId;
   file?: File;
+  nativeId?: string;
 }
 
 export interface TimbreFolder {

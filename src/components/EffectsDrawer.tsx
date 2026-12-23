@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { FxFocusIcon } from './Icons';
 import { FxKnob } from './FxKnob';
 import { MidiMappable } from '../MidiLearnContext';
+import { audioEngine, ChannelPresetState } from '../audioEngine';
 
 interface EffectsDrawerProps {
   channel: ChannelState | undefined;
@@ -41,6 +42,25 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
   isOpen,
   onClose,
 }) => {
+  const [presetState, setPresetState] = React.useState<ChannelPresetState | null>(() =>
+    channel ? audioEngine.getChannelPresetState(channel.id) : null
+  );
+
+  React.useEffect(() => {
+    if (!channel) {
+      setPresetState(null);
+      return;
+    }
+    const chId = channel.id;
+    setPresetState(audioEngine.getChannelPresetState(chId));
+    const unsub = audioEngine.onLoadEvent((ev) => {
+      if (ev.target === 'channel' && ev.status === 'loaded') {
+        setPresetState(audioEngine.getChannelPresetState(chId));
+      }
+    });
+    return unsub;
+  }, [channel?.id]);
+
   if (!isOpen || !channel || !channel.power || masterMuted) {
     return null;
   }
@@ -82,6 +102,28 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
               {fx.enabled ? 'FX ON' : 'BYPASS'}
             </button>
           </MidiMappable>
+          {presetState && presetState.availablePresets.length > 0 && (
+            <select
+              aria-label="Selecionar Bank e Preset SoundFont"
+              value={`${presetState.bank}:${presetState.preset}`}
+              onChange={(e) => {
+                const [bStr, pStr] = e.target.value.split(':');
+                const b = Number(bStr);
+                const p = Number(pStr);
+                if (Number.isFinite(b) && Number.isFinite(p)) {
+                  audioEngine.selectChannelPreset(channel.id, b, p);
+                }
+              }}
+              className="max-w-[170px] px-2 py-0.5 rounded-md bg-[#0a162a] border border-cyan-400/35 text-[10px] text-cyan-200 focus:outline-none focus:border-cyan-300 truncate shrink-0"
+              title={presetState.bankName || 'Selecionar Bank / Preset'}
+            >
+              {presetState.availablePresets.map((p) => (
+                <option key={`${p.bank}:${p.preset}`} value={`${p.bank}:${p.preset}`}>
+                  B{String(p.bank).padStart(3, '0')} P{String(p.preset).padStart(3, '0')} · {p.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Fixed Center Channel Switcher: S T A G E O N */}
@@ -133,6 +175,33 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 justify-self-end">
+          <label
+            className="flex items-center gap-1.5 shrink-0"
+            title="Canal MIDI recebido por este canal (use canais diferentes para controladores diferentes)"
+          >
+            <span className="text-[10px] font-mono font-semibold tracking-wider text-slate-400">
+              MIDI
+            </span>
+            <select
+              value={channel.midiChannel}
+              onChange={(e) => {
+                const val = e.target.value;
+                onUpdateChannel({
+                  ...channel,
+                  midiChannel: val === 'omni' ? 'omni' : Number(val),
+                });
+              }}
+              className="w-[70px] bg-[#050b16] text-cyan-200 border border-white/[0.14] hover:border-cyan-400/50 focus:border-cyan-400/70 rounded-lg px-2 py-1 text-[11px] font-mono font-semibold cursor-pointer focus:outline-none transition-colors"
+            >
+              <option value="omni">Omni</option>
+              {Array.from({ length: 16 }, (_, i) => i + 1).map((num) => (
+                <option key={num} value={num}>
+                  Ch {num}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <div className="px-3 py-1 text-xs font-medium rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-400/35 flex items-center gap-1.5">
             <FxFocusIcon className="w-3.5 h-3.5" />
             <span>Layer FX</span>

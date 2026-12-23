@@ -73,6 +73,14 @@ target_sources(StageOn
         Source/PluginEditor.cpp
         Source/SampleEngine.h
         Source/SampleEngine.cpp
+        Source/SoundFontLoader.h
+        Source/SoundFontLoader.cpp
+        Source/Sf2Engine.h
+        Source/Sf2Engine.cpp
+        Source/NordBankDecoder.h
+        Source/NordBankDecoder.cpp
+        Source/NordCbinLoader.h
+        Source/NordCbinLoader.cpp
         Source/StandaloneAudioHooks.h
         Source/stb_vorbis_impl.c
 )
@@ -96,6 +104,10 @@ target_compile_definitions(StageOn
     PUBLIC
         JUCE_WEB_BROWSER=1
         JUCE_USE_CURL=0
+        JUCE_USE_FLAC=1
+        JUCE_USE_OGGVORBIS=1
+        JUCE_USE_MP3AUDIOFORMAT=1
+        NORD_HAS_STB_VORBIS=1
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
 )

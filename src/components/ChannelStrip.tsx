@@ -4,6 +4,7 @@ import { ChannelState, KnobTarget } from '../types';
 import { FxFocusIcon } from './Icons';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
+import { noteNameToMidi } from '../utils/midiNotes';
 
 interface ChannelAccent {
   primary: string;
@@ -290,9 +291,27 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         dryWet: channel.fxChain.reverb.dryWet,
         bright: channel.fxChain.reverb.bright,
       },
+      nativeMeta: {
+        power: channel.power,
+        mute: channel.mute,
+        solo: channel.solo,
+        midiChannel: channel.midiChannel === 'omni' ? 0 : channel.midiChannel,
+        splitLo: noteNameToMidi(channel.splitLo),
+        splitHi: noteNameToMidi(channel.splitHi),
+        octave: channel.octave ?? 0,
+        transpose: channel.transpose ?? 0,
+      },
     });
   }, [
     channel.id,
+    channel.power,
+    channel.mute,
+    channel.solo,
+    channel.midiChannel,
+    channel.splitLo,
+    channel.splitHi,
+    channel.octave,
+    channel.transpose,
     channel.volume,
     channel.pan,
     channel.engineParams.cutoff,

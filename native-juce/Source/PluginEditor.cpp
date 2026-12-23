@@ -16,6 +16,84 @@ std::unique_ptr<juce::ZipFile> openEmbeddedWebUiZip()
         false);
     return std::make_unique<juce::ZipFile>(std::move(stream));
 }
+
+bool getBoolProp(const juce::var& obj, const char* key, bool fallback)
+{
+    if (auto* d = obj.getDynamicObject())
+    {
+        const auto& v = d->getProperty(key);
+        if (!v.isVoid())
+            return static_cast<bool>(v);
+    }
+    return fallback;
+}
+
+float getFloatProp(const juce::var& obj, const char* key, float fallback)
+{
+    if (auto* d = obj.getDynamicObject())
+    {
+        const auto& v = d->getProperty(key);
+        if (!v.isVoid())
+            return static_cast<float>(v);
+    }
+    return fallback;
+}
+
+int getIntProp(const juce::var& obj, const char* key, int fallback)
+{
+    if (auto* d = obj.getDynamicObject())
+    {
+        const auto& v = d->getProperty(key);
+        if (!v.isVoid())
+            return static_cast<int>(v);
+    }
+    return fallback;
+}
+
+juce::var summaryToVar(const stageon::LoadSummary& summary,
+                       const juce::String& libraryIdOverride = {},
+                       const juce::String& fileNameOverride = {},
+                       bool cancelled = false)
+{
+    auto* obj = new juce::DynamicObject();
+    obj->setProperty("cancelled", cancelled);
+    obj->setProperty("ok", summary.ok);
+    obj->setProperty("status", cancelled ? "cancelled" : summary.status);
+    obj->setProperty("target", summary.target);
+    obj->setProperty("targetIndex", summary.targetIndex);
+    obj->setProperty("format", summary.format);
+    obj->setProperty("bankName", summary.bankName);
+    obj->setProperty("presetName", summary.presetName);
+    obj->setProperty("bank", summary.bank);
+    obj->setProperty("preset", summary.preset);
+    obj->setProperty("has24Bit", summary.has24Bit);
+    obj->setProperty("zoneCount", summary.zoneCount);
+    obj->setProperty("error", summary.error);
+
+    const auto libId = libraryIdOverride.isNotEmpty() ? libraryIdOverride : summary.libraryId;
+    if (libId.isNotEmpty())
+        obj->setProperty("id", libId);
+
+    const auto fName = fileNameOverride.isNotEmpty() ? fileNameOverride : summary.fileName;
+    if (fName.isNotEmpty())
+        obj->setProperty("fileName", fName);
+
+    if (!summary.availablePresets.empty())
+    {
+        juce::Array<juce::var> presetArr;
+        for (const auto& p : summary.availablePresets)
+        {
+            auto* pObj = new juce::DynamicObject();
+            pObj->setProperty("bank", p.bank);
+            pObj->setProperty("preset", p.preset);
+            pObj->setProperty("name", p.name);
+            presetArr.add(juce::var(pObj));
+        }
+        obj->setProperty("availablePresets", presetArr);
+    }
+
+    return juce::var(obj);
+}
 } // namespace
 
 StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& p)
@@ -83,6 +161,14 @@ StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& 
     }
 }
 
+juce::String StageOnAudioProcessorEditor::summaryToJson(const stageon::LoadSummary& summary,
+                                                        const juce::String& libraryId,
+                                                        const juce::String& fileName,
+                                                        bool cancelled)
+{
+    return juce::JSON::toString(summaryToVar(summary, libraryId, fileName, cancelled), true);
+}
+
 juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOptions()
 {
     auto opts = juce::WebBrowserComponent::Options{}
@@ -92,6 +178,11 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
         {
             return serveZipResource(url);
         })
+        .withNativeFunction("stageon_isNative",
+            [](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                complete(true);
+            })
         .withNativeFunction("stageon_getAudioState",
             [](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {
@@ -136,6 +227,308 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
             [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {
                 audioProcessor.getSampleEngine().panic();
+                complete(true);
+            })
+        .withNativeFunction("stageon_clearChannel",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                    audioProcessor.getSampleEngine().clearChannelAudio(static_cast<int>(args[0]));
+                complete(true);
+            })
+        .withNativeFunction("stageon_clearDrumPad",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                    audioProcessor.getSampleEngine().clearDrumPadAudio(static_cast<int>(args[0]));
+                complete(true);
+            })
+        .withNativeFunction("stageon_clearPad",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                audioProcessor.getSampleEngine().clearContinuousPadAudio();
+                complete(true);
+            })
+        .withNativeFunction("stageon_setChannelParams",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 2)
+                {
+                    const int ch = static_cast<int>(args[0]);
+                    const juce::var parsed = args[1].isString() ? juce::JSON::parse(args[1].toString()) : args[1];
+                    stageon::ChannelConfig cfg;
+                    cfg.power = getBoolProp(parsed, "power", true);
+                    cfg.mute = getBoolProp(parsed, "mute", false);
+                    cfg.solo = getBoolProp(parsed, "solo", false);
+                    cfg.volume = getFloatProp(parsed, "volume", 0.72f);
+                    cfg.pan = getFloatProp(parsed, "pan", 0.0f);
+                    cfg.cutoffHz = getFloatProp(parsed, "cutoffHz", 12000.0f);
+                    cfg.resonance = getFloatProp(parsed, "resonance", 1.0f);
+                    cfg.midiChannel = getIntProp(parsed, "midiChannel", 0);
+                    cfg.splitLo = getIntProp(parsed, "splitLo", 21);
+                    cfg.splitHi = getIntProp(parsed, "splitHi", 108);
+                    cfg.octave = getIntProp(parsed, "octave", 0);
+                    cfg.transpose = getIntProp(parsed, "transpose", 0);
+                    cfg.fxEnabled = getBoolProp(parsed, "fxEnabled", true);
+                    cfg.reverbWet = getFloatProp(parsed, "reverbWet", 0.0f);
+                    cfg.delayWet = getFloatProp(parsed, "delayWet", 0.0f);
+                    cfg.delayMs = getFloatProp(parsed, "delayMs", 350.0f);
+                    cfg.delayFeedback = getFloatProp(parsed, "delayFeedback", 0.32f);
+                    cfg.delayPingPong = getBoolProp(parsed, "delayPingPong", true);
+                    cfg.compAmount = getFloatProp(parsed, "compAmount", 0.0f);
+                    cfg.compFast = getBoolProp(parsed, "compFast", false);
+                    cfg.drive = getFloatProp(parsed, "drive", 0.0f);
+                    cfg.chorusWet = getFloatProp(parsed, "chorusWet", 0.0f);
+                    audioProcessor.getSampleEngine().setChannelConfig(ch, cfg);
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_setMaster",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                    audioProcessor.getSampleEngine().setMasterVolume(static_cast<float>(args[0]));
+                if (args.size() >= 2)
+                    audioProcessor.getSampleEngine().setMasterMuted(static_cast<bool>(args[1]));
+                complete(true);
+            })
+        .withNativeFunction("stageon_setDrumVolume",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                    audioProcessor.getSampleEngine().setDrumVolume(static_cast<float>(args[0]));
+                complete(true);
+            })
+        .withNativeFunction("stageon_triggerDrumPad",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                {
+                    const int padIdx = static_cast<int>(args[0]);
+                    const float vel = args.size() >= 2 ? static_cast<float>(args[1]) : 0.9f;
+                    audioProcessor.getSampleEngine().triggerDrumPad(padIdx, vel);
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_setContinuousPad",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 6)
+                {
+                    audioProcessor.getSampleEngine().setContinuousPadState(
+                        static_cast<bool>(args[0]),
+                        static_cast<int>(args[1]),
+                        static_cast<float>(args[2]),
+                        static_cast<float>(args[3]),
+                        static_cast<float>(args[4]),
+                        static_cast<int>(args[5]));
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_getLevels",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto& engine = audioProcessor.getSampleEngine();
+                auto* root = new juce::DynamicObject();
+
+                const auto m = engine.getMasterLevels();
+                juce::Array<juce::var> masterArr;
+                masterArr.add(m.first);
+                masterArr.add(m.second);
+                root->setProperty("master", masterArr);
+
+                const auto d = engine.getDrumLevels();
+                juce::Array<juce::var> drumArr;
+                drumArr.add(d.first);
+                drumArr.add(d.second);
+                root->setProperty("drum", drumArr);
+
+                const auto p = engine.getPadLevels();
+                juce::Array<juce::var> padArr;
+                padArr.add(p.first);
+                padArr.add(p.second);
+                root->setProperty("pad", padArr);
+
+                juce::Array<juce::var> chList;
+                for (int i = 0; i < stageon::SampleEngine::kNumChannels; ++i)
+                {
+                    const auto c = engine.getChannelLevels(i);
+                    juce::Array<juce::var> pair;
+                    pair.add(c.first);
+                    pair.add(c.second);
+                    chList.add(pair);
+                }
+                root->setProperty("channels", chList);
+
+                complete(juce::JSON::toString(juce::var(root), true));
+            })
+        .withNativeFunction("stageon_pollLoadEvents",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                const auto events = audioProcessor.getSampleEngine().drainLoadEvents();
+                juce::Array<juce::var> arr;
+                for (const auto& ev : events)
+                    arr.add(summaryToVar(ev));
+                complete(juce::JSON::toString(juce::var(arr), true));
+            })
+        .withNativeFunction("stageon_loadChannelByLibraryId",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() < 2)
+                {
+                    complete(summaryToJson({}));
+                    return;
+                }
+                const int ch = static_cast<int>(args[0]);
+                const auto libId = args[1].toString();
+                const int bank = args.size() >= 3 ? static_cast<int>(args[2]) : -1;
+                const int preset = args.size() >= 4 ? static_cast<int>(args[3]) : -1;
+
+                audioProcessor.getSampleEngine().requestLoadChannelByLibraryId(ch, libId, bank, preset);
+
+                stageon::LoadSummary queued;
+                queued.ok = true;
+                queued.status = "loading";
+                queued.target = "channel";
+                queued.targetIndex = ch;
+                queued.libraryId = libId;
+                complete(summaryToJson(queued, libId));
+            })
+        .withNativeFunction("stageon_pickTimbreFile",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                const int ch = args.size() >= 1 ? static_cast<int>(args[0]) : -1;
+                const auto libId = args.size() >= 2 ? args[1].toString() : juce::String();
+                auto completionHolder = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+
+                activeChooser = std::make_unique<juce::FileChooser>(
+                    "Selecionar timbre nativo (.sf2, .sf3, .sfz, .wav, .aiff, .flac, .ogg, .mp3)",
+                    juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+                    "*.sf2;*.sf3;*.sfz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.npno;*.nsmp;*.nsmp3;*.nsmp4");
+
+                juce::Component::SafePointer<StageOnAudioProcessorEditor> safeThis(this);
+                const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+                activeChooser->launchAsync(flags, [safeThis, ch, libId, completionHolder](const juce::FileChooser& chooser)
+                {
+                    if (safeThis == nullptr)
+                    {
+                        (*completionHolder)(summaryToJson({}, {}, {}, true));
+                        return;
+                    }
+                    const auto file = chooser.getResult();
+                    if (!file.existsAsFile())
+                    {
+                        (*completionHolder)(summaryToJson({}, {}, {}, true));
+                        return;
+                    }
+
+                    const auto finalId = libId.isNotEmpty()
+                                       ? libId
+                                       : ("native-" + juce::String::toHexString(file.getFullPathName().hashCode64()));
+
+                    // Dispatches straight to the background loader thread (zero disk I/O on UI/audio threads!)
+                    safeThis->audioProcessor.getSampleEngine().requestLoadChannelFile(ch, finalId, file);
+
+                    stageon::LoadSummary queued;
+                    queued.ok = true;
+                    queued.status = "loading";
+                    queued.target = "channel";
+                    queued.targetIndex = ch;
+                    queued.libraryId = finalId;
+                    queued.fileName = file.getFileName();
+                    (*completionHolder)(summaryToJson(queued, finalId, file.getFileName(), false));
+                });
+            })
+        .withNativeFunction("stageon_uploadBegin",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 2)
+                {
+                    const juce::ScopedLock lock(uploadLock);
+                    PendingUpload up;
+                    up.fileName = args[1].toString();
+                    pendingUploads[args[0].toString()] = std::move(up);
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_uploadChunk",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 2)
+                {
+                    const auto id = args[0].toString();
+                    const auto b64 = args[1].toString();
+                    juce::MemoryOutputStream decoded;
+                    if (juce::Base64::convertFromBase64(decoded, b64))
+                    {
+                        const juce::ScopedLock lock(uploadLock);
+                        const auto it = pendingUploads.find(id);
+                        if (it != pendingUploads.end())
+                            it->second.data.append(decoded.getData(), decoded.getDataSize());
+                    }
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_uploadCommit",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() < 3)
+                {
+                    complete(summaryToJson({}));
+                    return;
+                }
+
+                const auto id = args[0].toString();
+                const auto target = args[1].toString();
+                const int idx = static_cast<int>(args[2]);
+
+                PendingUpload upload;
+                bool found = false;
+                {
+                    const juce::ScopedLock lock(uploadLock);
+                    const auto it = pendingUploads.find(id);
+                    if (it != pendingUploads.end())
+                    {
+                        upload = std::move(it->second);
+                        pendingUploads.erase(it);
+                        found = true;
+                    }
+                }
+
+                if (!found)
+                {
+                    stageon::LoadSummary s;
+                    s.status = "failed";
+                    s.error = "Upload nativo expirado.";
+                    complete(summaryToJson(s));
+                    return;
+                }
+
+                auto& engine = audioProcessor.getSampleEngine();
+                const auto fName = upload.fileName;
+                if (target == "drum")
+                    engine.requestLoadDrumPadFromMemory(idx, std::move(upload.data), fName);
+                else if (target == "pad")
+                    engine.requestLoadContinuousPadFromMemory(std::move(upload.data), fName);
+                else
+                    engine.requestLoadChannelFromMemory(idx, std::move(upload.data), fName);
+
+                stageon::LoadSummary queued;
+                queued.ok = true;
+                queued.status = "loading";
+                queued.target = target;
+                queued.targetIndex = idx;
+                queued.fileName = fName;
+                complete(summaryToJson(queued, {}, fName, false));
+            })
+        .withNativeFunction("stageon_uploadAbort",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                {
+                    const juce::ScopedLock lock(uploadLock);
+                    pendingUploads.erase(args[0].toString());
+                }
                 complete(true);
             })
         .withNativeFunction("stageon_saveUiState",
