@@ -1,6 +1,10 @@
 node_modules/
-build/
 dist/
+build/
+build-mac/
+build-win/
+native-juce/webui.zip
+native-juce/packages/
 coverage/
 .DS_Store
 *.log

@@ -1,0 +1,149 @@
+name: Build Native JUCE (macOS & Windows)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    name: macOS Universal (Standalone + AU + VST3 DMG)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install UI dependencies & build frontend
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Package dist/ into native-juce/webui.zip
+        run: |
+          python -c "import os, zipfile
+          dist_dir = 'dist'
+          out_zip = os.path.join('native-juce', 'webui.zip')
+          with zipfile.ZipFile(out_zip, 'w', zipfile.ZIP_DEFLATED) as zf:
+              for root, _, files in os.walk(dist_dir):
+                  for file in sorted(files):
+                      full_path = os.path.join(root, file)
+                      rel_path = os.path.relpath(full_path, dist_dir).replace(os.sep, '/')
+                      zf.write(full_path, rel_path)
+          print('Created', out_zip, 'size=', os.path.getsize(out_zip))"
+
+      - name: Configure CMake (Xcode Universal Binary)
+        run: cmake -S native-juce -B build-mac -G Xcode
+
+      - name: Build Native macOS Targets (Release)
+        run: cmake --build build-mac --config Release -j 4
+
+      - name: Package Standalone, AU & VST3 into Universal DMG
+        run: |
+          mkdir -p stageon-mac-dist
+          cp -R build-mac/*_artefacts/Release/Standalone/*.app stageon-mac-dist/
+          cp -R build-mac/*_artefacts/Release/AU/*.component stageon-mac-dist/
+          cp -R build-mac/*_artefacts/Release/VST3/*.vst3 stageon-mac-dist/
+          ls -la stageon-mac-dist
+          hdiutil create \
+            -volname "Stage On" \
+            -srcfolder stageon-mac-dist \
+            -ov \
+            -format UDZO \
+            Stage-On-macOS-Universal.dmg
+
+      - name: Upload macOS Universal DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-Universal-DMG
+          path: Stage-On-macOS-Universal.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows x64 (Standalone EXE + VST3)
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup NuGet
+        uses: nuget/setup-nuget@v2
+
+      - name: Install UI dependencies & build frontend
+        shell: bash
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Package dist/ into native-juce/webui.zip
+        shell: bash
+        run: |
+          python -c "import os, zipfile
+          dist_dir = 'dist'
+          out_zip = os.path.join('native-juce', 'webui.zip')
+          with zipfile.ZipFile(out_zip, 'w', zipfile.ZIP_DEFLATED) as zf:
+              for root, _, files in os.walk(dist_dir):
+                  for file in sorted(files):
+                      full_path = os.path.join(root, file)
+                      rel_path = os.path.relpath(full_path, dist_dir).replace(os.sep, '/')
+                      zf.write(full_path, rel_path)
+          print('Created', out_zip, 'size=', os.path.getsize(out_zip))"
+
+      - name: Install Microsoft WebView2 SDK
+        shell: bash
+        run: |
+          mkdir -p native-juce/packages
+          nuget install Microsoft.Web.WebView2 -Version 1.0.2210.55 -ExcludeVersion -OutputDirectory native-juce/packages
+
+      - name: Configure CMake (Visual Studio 17 2022 x64 + WebView2)
+        shell: bash
+        run: |
+          cmake -S native-juce -B build-win -G "Visual Studio 17 2022" -A x64 \
+            -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -w "$PWD/native-juce/packages")"
+
+      - name: Build Native Windows Targets (Release)
+        shell: bash
+        run: cmake --build build-win --config Release -j 4
+
+      - name: Verify Windows Build Outputs
+        shell: bash
+        run: |
+          ls -la build-win/*_artefacts/Release/Standalone/
+          ls -la build-win/*_artefacts/Release/VST3/
+
+      - name: Upload Windows Standalone EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-Windows-x64-Standalone
+          path: build-win/*_artefacts/Release/Standalone/*.exe
+          if-no-files-found: error
+
+      - name: Upload Windows VST3 Plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-Windows-x64-VST3
+          path: build-win/*_artefacts/Release/VST3/**
+          if-no-files-found: error
