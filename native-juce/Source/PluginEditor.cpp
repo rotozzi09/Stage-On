@@ -24,12 +24,63 @@ StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& 
       webUiZip(openEmbeddedWebUiZip()),
       webView(buildWebViewOptions())
 {
-    setResizable(true, true);
-    setResizeLimits(1080, 700, 3840, 2160);
-    setSize(1440, 900);
+    const bool isStandalone = StageOnStandaloneHooks::isStandaloneAvailable();
+
+    int initialWidth = 1280;
+    int initialHeight = 760;
+
+    if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        const auto userArea = display->userArea;
+        const int maxInitialW = juce::jmax(640, static_cast<int>(userArea.getWidth() * 0.86));
+        const int maxInitialH = juce::jmax(420, static_cast<int>(userArea.getHeight() * 0.84));
+        initialWidth = juce::jmin(1360, maxInitialW);
+        initialHeight = juce::jmin(780, maxInitialH);
+    }
+
+    setResizable(true, !isStandalone);
+    setResizeLimits(640, 420, 4096, 2560);
+    setSize(initialWidth, initialHeight);
 
     addAndMakeVisible(webView);
+    webView.setBounds(getLocalBounds());
     webView.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+
+    if (isStandalone)
+    {
+        juce::Component::SafePointer<StageOnAudioProcessorEditor> safeThis(this);
+        juce::MessageManager::callAsync([safeThis, initialWidth, initialHeight]()
+        {
+            if (safeThis == nullptr)
+                return;
+
+            if (auto* topWin = dynamic_cast<juce::DocumentWindow*>(safeThis->getTopLevelComponent()))
+            {
+#if JUCE_MAC
+                const bool buttonsOnLeft = true;
+#else
+                const bool buttonsOnLeft = false;
+#endif
+                topWin->setFullScreen(false);
+                topWin->setResizable(true, false);
+                topWin->setResizeLimits(640, 420, 4096, 2560);
+                topWin->setTitleBarButtonsRequired(juce::DocumentWindow::allButtons, buttonsOnLeft);
+
+                if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                {
+                    const auto userArea = display->userArea;
+                    const auto bounds = topWin->getBounds();
+                    const bool fillsOrOverflows =
+                        bounds.getWidth() >= userArea.getWidth() - 8
+                        || bounds.getHeight() >= userArea.getHeight() - 8
+                        || !userArea.contains(bounds);
+
+                    if (fillsOrOverflows)
+                        topWin->centreWithSize(initialWidth, initialHeight);
+                }
+            }
+        });
+    }
 }
 
 juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOptions()
