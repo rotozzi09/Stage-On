@@ -46,7 +46,7 @@ if(WIN32)
         )
     endif()
     
-    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${_webview2_dir}" CACHE PATH "WebView2 package location" FORCE)
+    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${_webview2_root}" CACHE PATH "WebView2 package location" FORCE)
 endif()
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/webui.zip")
