@@ -62,7 +62,7 @@ juce_add_plugin(StageOn
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${STAGEON_FORMATS}
     PRODUCT_NAME "Stage On"
-    ICON "Resources/app_icon.jpg"
+    ICON "Resources/app_icon.ico"
     ${STAGEON_EXTRA_PLUGIN_ARGS}
 )
 
