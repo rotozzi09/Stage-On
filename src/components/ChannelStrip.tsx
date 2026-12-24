@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, ChevronUp, ChevronDown, Check } from 'lucide-react';
-import { ChannelState, KnobTarget, TimbreFileEntry } from '../types';
+import { ChannelState, KnobTarget, TimbreFileEntry, TIMBRE_CATEGORIES } from '../types';
 import { FxFocusIcon } from './Icons';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
@@ -534,7 +534,16 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     y: cy + 17 * Math.sin(toRad(endDeg)),
   };
 
-  const hasWallpaper = Boolean(channel.engineParams.imagePath);
+  const resolvedWallpaper = (() => {
+    const raw = channel.engineParams.imagePath;
+    if (!raw) return undefined;
+    const isOrganChannel = channel.categoryId === 'organs' || channel.presetName === 'Orgão';
+    if (isOrganChannel && raw.includes('stage_ep_preview_')) {
+      return TIMBRE_CATEGORIES.find((c) => c.id === 'organs')?.wallpaper || raw;
+    }
+    return raw;
+  })();
+  const hasWallpaper = Boolean(resolvedWallpaper);
 
   return (
     <div
@@ -575,7 +584,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         {hasWallpaper ? (
           <>
             <img
-              src={channel.engineParams.imagePath}
+              src={resolvedWallpaper}
               alt={channel.name}
               className="absolute inset-0 w-full h-full object-cover object-center scale-[1.03]"
               referrerPolicy="no-referrer"

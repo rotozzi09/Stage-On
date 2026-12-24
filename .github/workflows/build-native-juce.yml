@@ -8,16 +8,16 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: "macOS runner pool"
+        description: "Primary macOS runner pool"
         required: false
-        default: "macos-latest"
+        default: "macos-15"
         type: choice
         options:
-          - macos-latest
           - macos-15
-          - macos-14
           - macos-15-intel
+          - macos-26
           - macos-26-intel
+          - macos-latest
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -68,10 +68,124 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  build-macos:
+  build-macos-primary:
     name: macOS Intel & ARM64 (.app + VST3)
     needs: build-webui
-    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    timeout-minutes: 45
+    outputs:
+      runner_acquired: ${{ steps.acquired.outputs.ok }}
+
+    steps:
+      - name: Mark runner acquired
+        id: acquired
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download packaged WebUI (webui.zip)
+        uses: actions/download-artifact@v4
+        with:
+          name: stageon-webui
+          path: native-juce
+
+      - name: Verify WebUI bundle
+        run: ls -lh native-juce/webui.zip
+
+      - name: Build macOS Intel (x86_64) & ARM64 (arm64)
+        run: bash .github/scripts/build-macos.sh
+
+      - name: Upload macOS Intel Standalone (.app)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-Intel-App
+          path: Stage-On-macOS-Intel-App.zip
+          if-no-files-found: error
+
+      - name: Upload macOS Intel VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-Intel-VST3
+          path: Stage-On-macOS-Intel-VST3.zip
+          if-no-files-found: error
+
+      - name: Upload macOS ARM64 Standalone (.app)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-ARM64-App
+          path: Stage-On-macOS-ARM64-App.zip
+          if-no-files-found: error
+
+      - name: Upload macOS ARM64 VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-ARM64-VST3
+          path: Stage-On-macOS-ARM64-VST3.zip
+          if-no-files-found: error
+
+  build-macos-fallback-intel:
+    name: macOS Fallback (macos-15-intel)
+    needs: [build-webui, build-macos-primary]
+    if: ${{ !cancelled() && needs.build-macos-primary.result == 'failure' && needs.build-macos-primary.outputs.runner_acquired != 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    outputs:
+      runner_acquired: ${{ steps.acquired.outputs.ok }}
+
+    steps:
+      - name: Mark runner acquired
+        id: acquired
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download packaged WebUI (webui.zip)
+        uses: actions/download-artifact@v4
+        with:
+          name: stageon-webui
+          path: native-juce
+
+      - name: Verify WebUI bundle
+        run: ls -lh native-juce/webui.zip
+
+      - name: Build macOS Intel (x86_64) & ARM64 (arm64)
+        run: bash .github/scripts/build-macos.sh
+
+      - name: Upload macOS Intel Standalone (.app)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-Intel-App
+          path: Stage-On-macOS-Intel-App.zip
+          if-no-files-found: error
+
+      - name: Upload macOS Intel VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-Intel-VST3
+          path: Stage-On-macOS-Intel-VST3.zip
+          if-no-files-found: error
+
+      - name: Upload macOS ARM64 Standalone (.app)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-ARM64-App
+          path: Stage-On-macOS-ARM64-App.zip
+          if-no-files-found: error
+
+      - name: Upload macOS ARM64 VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-ARM64-VST3
+          path: Stage-On-macOS-ARM64-VST3.zip
+          if-no-files-found: error
+
+  build-macos-fallback-26:
+    name: macOS Fallback (macos-26)
+    needs: [build-webui, build-macos-primary, build-macos-fallback-intel]
+    if: ${{ !cancelled() && needs.build-macos-primary.result == 'failure' && needs.build-macos-primary.outputs.runner_acquired != 'true' && needs.build-macos-fallback-intel.result == 'failure' && needs.build-macos-fallback-intel.outputs.runner_acquired != 'true' }}
+    runs-on: macos-26
     timeout-minutes: 45
 
     steps:
@@ -88,56 +202,7 @@ jobs:
         run: ls -lh native-juce/webui.zip
 
       - name: Build macOS Intel (x86_64) & ARM64 (arm64)
-        run: |
-          set -euo pipefail
-          xattr -rc native-juce || true
-
-          build_arch() {
-            local ARCH="$1"
-            local LABEL="$2"
-            local BUILD_DIR="build-mac-${ARCH}"
-            local OUT_DIR="stageon-mac-out-${ARCH}"
-            local EXTRA_ARGS=()
-
-            if [ -d "build-mac-x86_64/_deps/juce-src" ]; then
-              EXTRA_ARGS+=(
-                "-DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/build-mac-x86_64/_deps/juce-src"
-                "-DFETCHCONTENT_SOURCE_DIR_STB=$PWD/build-mac-x86_64/_deps/stb-src"
-              )
-            fi
-
-            echo "=== Configuring macOS ${LABEL} (${ARCH}) ==="
-            cmake -S native-juce -B "$BUILD_DIR" -G Xcode \
-              -DCMAKE_OSX_ARCHITECTURES="$ARCH" \
-              -DCMAKE_OSX_DEPLOYMENT_TARGET="12.0" \
-              -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
-              -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
-              "${EXTRA_ARGS[@]}"
-
-            echo "=== Building macOS ${LABEL} (${ARCH}) Release ==="
-            cmake --build "$BUILD_DIR" --config Release --target StageOn_Standalone StageOn_VST3 --parallel 4
-
-            rm -rf "$OUT_DIR"
-            mkdir -p "$OUT_DIR/app" "$OUT_DIR/vst3"
-
-            cp -R "$BUILD_DIR"/*_artefacts/Release/Standalone/*.app "$OUT_DIR/app/"
-            cp -R "$BUILD_DIR"/*_artefacts/Release/VST3/*.vst3 "$OUT_DIR/vst3/"
-
-            xattr -cr "$OUT_DIR" || true
-            for bundle in "$OUT_DIR"/app/*.app "$OUT_DIR"/vst3/*.vst3; do
-              codesign --force --deep --sign - "$bundle"
-            done
-
-            APP_BUNDLE="$(ls -d "$OUT_DIR"/app/*.app | head -n 1)"
-            VST3_BUNDLE="$(ls -d "$OUT_DIR"/vst3/*.vst3 | head -n 1)"
-
-            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "Stage-On-macOS-${LABEL}-App.zip"
-            ditto -c -k --sequesterRsrc --keepParent "$VST3_BUNDLE" "Stage-On-macOS-${LABEL}-VST3.zip"
-            ls -lh "Stage-On-macOS-${LABEL}-"*.zip
-          }
-
-          build_arch x86_64 Intel
-          build_arch arm64 ARM64
+        run: bash .github/scripts/build-macos.sh
 
       - name: Upload macOS Intel Standalone (.app)
         uses: actions/upload-artifact@v4

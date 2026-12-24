@@ -38,7 +38,7 @@ export const TIMBRE_CATEGORIES: TimbreCategoryMeta[] = [
     id: 'organs',
     label: 'Orgãos',
     shortLabel: 'Orgão',
-    wallpaper: '/src/assets/images/stage_ep_preview_1797969089748.jpg',
+    wallpaper: '/src/assets/images/tonewheel_organ_preview_1798139421547.jpg',
   },
   {
     id: 'strings',
