@@ -219,7 +219,8 @@ class NativeAudioEngineBridge {
     channelId: string,
     libraryId: string,
     bank = -1,
-    preset = -1
+    preset = -1,
+    nativePath = ''
   ): Promise<{ ok: boolean; error?: string }> {
     this.lastLoadError = null;
     if (!isNativeJuce()) {
@@ -227,7 +228,13 @@ class NativeAudioEngineBridge {
       return { ok: false, error: this.lastLoadError };
     }
     this.ensurePolling();
-    const res = await nativeLoadChannelByLibraryId(this.channelIdToIndex(channelId), libraryId, bank, preset);
+    const res = await nativeLoadChannelByLibraryId(
+      this.channelIdToIndex(channelId),
+      libraryId,
+      bank,
+      preset,
+      nativePath
+    );
     if (!res.ok) {
       this.lastLoadError = res.error || 'Falha ao solicitar carregamento nativo.';
       return { ok: false, error: this.lastLoadError };

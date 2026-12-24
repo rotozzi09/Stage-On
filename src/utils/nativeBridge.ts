@@ -42,6 +42,7 @@ export interface NativeLoadSummary {
   error?: string;
   id?: string;
   fileName?: string;
+  nativePath?: string;
 }
 
 export interface NativeLevelsSnapshot {
@@ -151,13 +152,59 @@ export async function nativePickTimbreFile(
   return parseSummary(raw);
 }
 
+export interface NativePickedTimbreEntry {
+  id: string;
+  nativeId: string;
+  nativePath?: string;
+  name: string;
+  fileName: string;
+  relativePath: string;
+  extension: string;
+}
+
+export interface NativeFolderPickResult {
+  cancelled: boolean;
+  folderName?: string;
+  entries?: NativePickedTimbreEntry[];
+}
+
+export async function nativePickTimbreFolder(): Promise<NativeFolderPickResult> {
+  if (!isNativeJuce()) return { cancelled: true };
+  const raw = await callNative<string>('stageon_pickTimbreFolder');
+  if (typeof raw !== 'string') return { cancelled: true };
+  try {
+    return JSON.parse(raw) as NativeFolderPickResult;
+  } catch {
+    return { cancelled: true };
+  }
+}
+
+export async function nativePickTimbreFiles(): Promise<NativeFolderPickResult> {
+  if (!isNativeJuce()) return { cancelled: true };
+  const raw = await callNative<string>('stageon_pickTimbreFiles');
+  if (typeof raw !== 'string') return { cancelled: true };
+  try {
+    return JSON.parse(raw) as NativeFolderPickResult;
+  } catch {
+    return { cancelled: true };
+  }
+}
+
 export async function nativeLoadChannelByLibraryId(
   channelIndex: number,
   libraryId: string,
   bank = -1,
-  preset = -1
+  preset = -1,
+  nativePath = ''
 ): Promise<NativeLoadSummary> {
-  const raw = await callNative<string>('stageon_loadChannelByLibraryId', channelIndex, libraryId, bank, preset);
+  const raw = await callNative<string>(
+    'stageon_loadChannelByLibraryId',
+    channelIndex,
+    libraryId,
+    bank,
+    preset,
+    nativePath
+  );
   return parseSummary(raw);
 }
 
@@ -354,6 +401,7 @@ export interface NativeMidiInputInfo {
 
 export interface NativeAudioState {
   isStandalone?: boolean;
+  hasControlPanel?: boolean;
   ok?: boolean;
   error?: string;
   deviceType?: string;
@@ -399,5 +447,10 @@ export async function nativeSetAudioSettings(payload: {
 export async function nativeOpenAudioSettings(): Promise<boolean> {
   if (!isNativeJuce()) return false;
   return Boolean(await callNative<boolean>('stageon_openAudioSettings'));
+}
+
+export async function nativeOpenAudioControlPanel(): Promise<boolean> {
+  if (!isNativeJuce()) return false;
+  return Boolean(await callNative<boolean>('stageon_openAudioControlPanel'));
 }
 

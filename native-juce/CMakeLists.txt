@@ -123,10 +123,56 @@ if(APPLE)
 endif()
 
 if(WIN32)
+    set(STAGEON_ASIO_SDK_DIR "" CACHE PATH "Path to Steinberg ASIO SDK directory (containing common/iasiodrv.h)")
+    set(STAGEON_ASIO_COMMON_DIR "")
+
+    if(STAGEON_ASIO_SDK_DIR AND EXISTS "${STAGEON_ASIO_SDK_DIR}")
+        file(GLOB_RECURSE STAGEON_ASIO_FOUND "${STAGEON_ASIO_SDK_DIR}/*iasiodrv.h")
+        if(STAGEON_ASIO_FOUND)
+            list(GET STAGEON_ASIO_FOUND 0 STAGEON_ASIO_HEADER)
+            get_filename_component(STAGEON_ASIO_COMMON_DIR "${STAGEON_ASIO_HEADER}" DIRECTORY)
+        endif()
+    endif()
+
+    if(NOT STAGEON_ASIO_COMMON_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packages/asiosdk")
+        file(GLOB_RECURSE STAGEON_ASIO_FOUND "${CMAKE_CURRENT_SOURCE_DIR}/packages/asiosdk/*iasiodrv.h")
+        if(STAGEON_ASIO_FOUND)
+            list(GET STAGEON_ASIO_FOUND 0 STAGEON_ASIO_HEADER)
+            get_filename_component(STAGEON_ASIO_COMMON_DIR "${STAGEON_ASIO_HEADER}" DIRECTORY)
+        endif()
+    endif()
+
+    if(NOT STAGEON_ASIO_COMMON_DIR)
+        FetchContent_Declare(
+            asiosdk
+            GIT_REPOSITORY https://github.com/audiosdk/asio.git
+            GIT_TAG main
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(asiosdk)
+        if(EXISTS "${asiosdk_SOURCE_DIR}")
+            file(GLOB_RECURSE STAGEON_ASIO_FOUND "${asiosdk_SOURCE_DIR}/*iasiodrv.h")
+            if(STAGEON_ASIO_FOUND)
+                list(GET STAGEON_ASIO_FOUND 0 STAGEON_ASIO_HEADER)
+                get_filename_component(STAGEON_ASIO_COMMON_DIR "${STAGEON_ASIO_HEADER}" DIRECTORY)
+            endif()
+        endif()
+    endif()
+
     target_compile_definitions(StageOn
         PUBLIC
             JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
+            JUCE_WASAPI=1
+            JUCE_DIRECTSOUND=1
     )
+
+    if(STAGEON_ASIO_COMMON_DIR)
+        message(STATUS "StageOn: Enabling native ASIO / ASIO4ALL support using headers at ${STAGEON_ASIO_COMMON_DIR}")
+        target_compile_definitions(StageOn PUBLIC JUCE_ASIO=1)
+        target_include_directories(StageOn PUBLIC "${STAGEON_ASIO_COMMON_DIR}")
+    else()
+        message(WARNING "StageOn: ASIO SDK (iasiodrv.h) not found; building Windows targets without JUCE_ASIO.")
+    endif()
 endif()
 
 target_link_libraries(StageOn

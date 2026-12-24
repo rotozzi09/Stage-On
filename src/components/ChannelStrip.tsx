@@ -6,6 +6,7 @@ import { FxFocusIcon } from './Icons';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
 import { noteNameToMidi } from '../utils/midiNotes';
+import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
 
 interface ChannelAccent {
   primary: string;
@@ -455,19 +456,14 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [channel.id, isAudible, masterMuted, accent.glow]);
 
-  const dbValue =
-    channel.volume <= 0.001
-      ? '-∞ dB'
-      : `${(20 * Math.log10(channel.volume)).toFixed(1)} dB`;
+  const dbValue = formatFaderDb(channel.volume);
 
   const updateVolumeFromClientY = (clientY: number) => {
     if (!effectivePower) return;
     const el = faderTrackRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const ratio = 1 - (clientY - rect.top) / rect.height;
-    const clamped = Math.max(0, Math.min(1, ratio));
-    onUpdate({ ...channel, volume: Number(clamped.toFixed(3)) });
+    const clamped = computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY);
+    onUpdate({ ...channel, volume: clamped });
   };
 
   const handleFaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -940,7 +936,10 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               <div
                 className="absolute bottom-0 left-0 right-0 rounded-full"
                 style={{
-                  height: `${channel.volume * 100}%`,
+                  height:
+                    channel.volume <= 0.005
+                      ? '0px'
+                      : `calc(${channel.volume} * (100% - 38px) + 19px)`,
                   background: `linear-gradient(180deg, #e0f7ff 0%, ${accent.primary} 22%, ${accent.secondary} 100%)`,
                   boxShadow: `0 0 12px ${accent.glow}`,
                 }}
@@ -951,7 +950,10 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               aria-hidden="true"
               className="pointer-events-none absolute bottom-0 w-[8px] rounded-full opacity-55 blur-[5px]"
               style={{
-                height: `${channel.volume * 100}%`,
+                height:
+                  channel.volume <= 0.005
+                    ? '0px'
+                    : `calc(${channel.volume} * (100% - 38px) + 19px)`,
                 backgroundColor: accent.primary,
               }}
             />
@@ -959,7 +961,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             <div
               className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[26px] h-[38px] rounded-[6px] flex items-center justify-center"
               style={{
-                bottom: `calc(${channel.volume * 100}% - 19px)`,
+                bottom: `calc(${channel.volume} * (100% - 38px))`,
                 background: accent.capGradient,
                 boxShadow: `0 6px 14px rgba(0,0,0,0.72), 0 0 16px ${accent.glow}, inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 3px rgba(0,0,0,0.35)`,
                 border: '1px solid rgba(255,255,255,0.35)',
@@ -979,8 +981,8 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           <span>0</span>
           <span>-6</span>
           <span>-12</span>
-          <span>-18</span>
           <span>-24</span>
+          <span>-48</span>
           <span>-∞</span>
         </div>
 

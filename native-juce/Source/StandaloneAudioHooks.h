@@ -9,6 +9,7 @@ struct Callbacks
 {
     juce::AudioDeviceManager* (*getDeviceManager)() = nullptr;
     void (*showAudioSettings)() = nullptr;
+    bool (*openControlPanel)() = nullptr;
     juce::String (*getAudioDeviceStateJson)() = nullptr;
     juce::String (*setAudioDeviceSettings)(const juce::String& json) = nullptr;
 };
@@ -35,6 +36,13 @@ inline void showAudioSettings()
 {
     if (auto fn = getCallbacks().showAudioSettings)
         fn();
+}
+
+inline bool openControlPanel()
+{
+    if (auto fn = getCallbacks().openControlPanel)
+        return fn();
+    return false;
 }
 
 inline juce::String getAudioDeviceStateJson()

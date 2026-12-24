@@ -7,6 +7,15 @@ namespace stageon
 {
 namespace
 {
+inline float faderPosToGain(float pos01) noexcept
+{
+    const float p = std::clamp(pos01, 0.0f, 1.0f);
+    if (p <= 0.005f)
+        return 0.0f;
+    const float norm = (p - 0.005f) / 0.995f;
+    return std::pow(norm, 2.5f);
+}
+
 juce::String makeCacheKey(const juce::String& libraryId, int bank, int preset)
 {
     return libraryId + ":" + juce::String(bank) + ":" + juce::String(preset);
@@ -335,6 +344,14 @@ void SampleEngine::processJob(const LoadJob& job)
     oldAsset.reset();
 
     pushLoadEvent(buildSummary(res, targetStr, job.index, job.libraryId, fName));
+}
+
+void SampleEngine::registerLibraryFile(const juce::String& libraryId, const juce::File& file)
+{
+    if (libraryId.isEmpty() || !file.existsAsFile())
+        return;
+    const juce::ScopedLock cLock(cacheLock);
+    libraryFiles[libraryId] = file;
 }
 
 void SampleEngine::requestLoadChannelFile(int channelIndex,
@@ -1186,15 +1203,17 @@ void SampleEngine::noteOnChannel(int channelIndex, int midiNote, float velocity0
     if (channelIndex < 0 || channelIndex >= kNumChannels)
         return;
 
-    const juce::SpinLock::ScopedTryLockType lock(stateLock);
-    if (!lock.isLocked())
+    const juce::SpinLock::ScopedLockType lock(stateLock);
+    const auto& cfg = configs[static_cast<size_t>(channelIndex)];
+    if (!cfg.power || cfg.mute)
         return;
 
     const auto& inst = channelInstruments[static_cast<size_t>(channelIndex)];
     if (!inst)
         return;
 
-    spawnInstrumentVoices(channelIndex, midiNote, midiNote, velocity01, inst);
+    const int playedMidi = std::clamp(midiNote + cfg.octave * 12 + cfg.transpose, 0, 127);
+    spawnInstrumentVoices(channelIndex, midiNote, playedMidi, velocity01, inst);
 }
 
 void SampleEngine::noteOffChannel(int channelIndex, int midiNote)
@@ -1202,10 +1221,7 @@ void SampleEngine::noteOffChannel(int channelIndex, int midiNote)
     if (channelIndex < 0 || channelIndex >= kNumChannels)
         return;
 
-    const juce::SpinLock::ScopedTryLockType lock(stateLock);
-    if (!lock.isLocked())
-        return;
-
+    const juce::SpinLock::ScopedLockType lock(stateLock);
     const bool sustainHeld = channelBuses[static_cast<size_t>(channelIndex)].sustainDown;
     for (auto& v : voices)
     {
@@ -1306,9 +1322,7 @@ void SampleEngine::triggerDrumPad(int padIndex, float velocity01)
 
 void SampleEngine::panic()
 {
-    const juce::SpinLock::ScopedTryLockType lock(stateLock);
-    if (!lock.isLocked())
-        return;
+    const juce::SpinLock::ScopedLockType lock(stateLock);
 
     for (auto& v : voices)
     {
@@ -1480,6 +1494,16 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     float* outL = output.getWritePointer(0);
     float* outR = numOutChannels > 1 ? output.getWritePointer(1) : nullptr;
 
+    bool anyChannelSolo = false;
+    for (const auto& c : configs)
+    {
+        if (c.power && c.solo)
+        {
+            anyChannelSolo = true;
+            break;
+        }
+    }
+
     for (int ch = 0; ch < kNumChannels; ++ch)
     {
         auto& bus = channelBuses[static_cast<size_t>(ch)];
@@ -1497,7 +1521,8 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         float pkL = 0.0f;
         float pkR = 0.0f;
 
-        const float chGain = cfg.volume * std::clamp(bus.expressionGain, 0.0f, 1.0f);
+        const bool chAudible = cfg.power && !cfg.mute && (!anyChannelSolo || cfg.solo);
+        const float chGain = (chAudible ? faderPosToGain(cfg.volume) : 0.0f) * std::clamp(bus.expressionGain, 0.0f, 1.0f);
         const float panAngle = (std::clamp(cfg.pan, -1.0f, 1.0f) + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
         const float gainL = chGain * std::cos(panAngle) * 1.414f;
         const float gainR = chGain * std::sin(panAngle) * 1.414f;
@@ -1913,7 +1938,7 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     // Continuous Pad playback
     float pPkL = 0.0f;
     float pPkR = 0.0f;
-    const float targetPadEnv = (padEnabled && continuousPadAsset != nullptr) ? padVolume : 0.0f;
+    const float targetPadEnv = (padEnabled && continuousPadAsset != nullptr) ? faderPosToGain(padVolume) : 0.0f;
     if (targetPadEnv > 0.0001f || padEnvGain > 0.0005f)
     {
         if (continuousPadAsset != nullptr && continuousPadAsset->buffer.getNumSamples() > 4)
@@ -1962,7 +1987,7 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     padPeakR.store(pPkR, std::memory_order_relaxed);
 
     // Drum Pads
-    const float dVol = drumVolume.load(std::memory_order_relaxed);
+    const float dVol = faderPosToGain(drumVolume.load(std::memory_order_relaxed));
     const float* dL = drumScratch.getReadPointer(0);
     const float* dR = drumScratch.getReadPointer(1);
     const int dN = std::min(numSamples, drumScratch.getNumSamples());
@@ -2006,12 +2031,20 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         }
     }
 
-    const float mGain = masterMuted.load(std::memory_order_relaxed) ? 0.0f : masterVolume.load(std::memory_order_relaxed);
-    output.applyGain(mGain);
-
-    juce::dsp::AudioBlock<float> block(output);
-    juce::dsp::ProcessContextReplacing<float> context(block);
-    masterLimiter.process(context);
+    const float mGain = masterMuted.load(std::memory_order_relaxed)
+        ? 0.0f
+        : faderPosToGain(masterVolume.load(std::memory_order_relaxed));
+    if (mGain <= 0.0f)
+    {
+        output.clear();
+    }
+    else
+    {
+        output.applyGain(mGain);
+        juce::dsp::AudioBlock<float> block(output);
+        juce::dsp::ProcessContextReplacing<float> context(block);
+        masterLimiter.process(context);
+    }
 
     float mPkL = 0.0f;
     float mPkR = 0.0f;

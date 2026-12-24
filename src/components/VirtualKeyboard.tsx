@@ -35,6 +35,15 @@ const TOTAL_KEYS = 61; // C2..C7
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BLACK_SET = new Set([1, 3, 6, 8, 10]);
 
+// Authentic acoustic/stage piano black-key horizontal placement ratios relative to adjacent white key boundary
+const BLACK_OFFSET_BY_SEMITONE: Record<number, number> = {
+  1: 0.39, // C# slightly left
+  3: 0.25, // D# slightly right
+  6: 0.40, // F# slightly left
+  8: 0.32, // G# centered
+  10: 0.24, // A# slightly right
+};
+
 // Precompute pure key geometry once (O(1) hit-testing, zero DOM reads during glissando)
 const KEYS: KeyInfo[] = (() => {
   let whiteCount = 0;
@@ -42,6 +51,7 @@ const KEYS: KeyInfo[] = (() => {
     if (!BLACK_SET.has((START_MIDI + i) % 12)) whiteCount++;
   }
   const whiteW = 100 / whiteCount;
+  const blackW = whiteW * 0.63;
   const result: KeyInfo[] = [];
   let wIdx = 0;
 
@@ -56,12 +66,13 @@ const KEYS: KeyInfo[] = (() => {
       result.push({ midi, noteName, isBlack: false, x: wIdx * whiteW, width: whiteW });
       wIdx++;
     } else {
+      const offsetRatio = BLACK_OFFSET_BY_SEMITONE[noteInOctave] ?? 0.315;
       result.push({
         midi,
         noteName,
         isBlack: true,
-        x: (wIdx - 0.34) * whiteW,
-        width: whiteW * 0.68,
+        x: (wIdx - offsetRatio) * whiteW,
+        width: blackW,
       });
     }
   }
@@ -70,6 +81,8 @@ const KEYS: KeyInfo[] = (() => {
 
 const WHITE_KEYS = KEYS.filter((k) => !k.isBlack);
 const BLACK_KEYS = KEYS.filter((k) => k.isBlack);
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   channels,
@@ -81,13 +94,107 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const containerRectRef = useRef<DOMRect | null>(null);
   const activePointersRef = useRef<Map<number, PointerState>>(new Map());
-  const [activeMidis, setActiveMidis] = useState<number[]>([]);
+  const keyElemMapRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const pressedMidisRef = useRef<Set<number>>(new Set());
 
-  const syncVisualActiveNotes = useCallback(() => {
-    const unique = new Set<number>();
-    activePointersRef.current.forEach((p) => unique.add(p.midi));
-    setActiveMidis(Array.from(unique));
+  // Latest props in refs so fast glissandos and wheel drags never stall or leak stale voices
+  const channelsRef = useRef(channels);
+  const anySoloRef = useRef(anySolo);
+  const masterMutedRef = useRef(masterMuted);
+  const isLearningSplitRef = useRef(isLearningSplit);
+  const onCaptureSplitNoteRef = useRef(onCaptureSplitNote);
+
+  channelsRef.current = channels;
+  anySoloRef.current = anySolo;
+  masterMutedRef.current = masterMuted;
+  isLearningSplitRef.current = isLearningSplit;
+  onCaptureSplitNoteRef.current = onCaptureSplitNote;
+
+  // Pitch Bend (0..1, center = 0.5, spring-returns to 0.5 on release) & Modulation (CC1 0..1)
+  const [pitchBend, setPitchBend] = useState<number>(0.5);
+  const [modulation, setModulation] = useState<number>(0);
+  const pitchBendRef = useRef<number>(0.5);
+  const pbAnimRafRef = useRef<number | null>(null);
+  const pbPointerRef = useRef<{ id: number; startY: number; startVal: number; trackH: number } | null>(null);
+  const modPointerRef = useRef<{ id: number; startY: number; startVal: number; trackH: number } | null>(null);
+
+  const registerKeyElem = useCallback((midi: number, el: HTMLDivElement | null) => {
+    if (el) {
+      keyElemMapRef.current.set(midi, el);
+    } else {
+      keyElemMapRef.current.delete(midi);
+    }
   }, []);
+
+  // Direct DOM attribute sync (zero React re-renders during 120fps glissandos!)
+  const syncVisualActiveNotes = useCallback(() => {
+    const next = new Set<number>();
+    activePointersRef.current.forEach((p) => next.add(p.midi));
+
+    pressedMidisRef.current.forEach((midi) => {
+      if (!next.has(midi)) {
+        const el = keyElemMapRef.current.get(midi);
+        if (el) el.dataset.pressed = 'false';
+      }
+    });
+
+    next.forEach((midi) => {
+      if (!pressedMidisRef.current.has(midi)) {
+        const el = keyElemMapRef.current.get(midi);
+        if (el) el.dataset.pressed = 'true';
+      }
+    });
+
+    pressedMidisRef.current = next;
+  }, []);
+
+  const sendPitchBendToChannels = useCallback((norm01: number) => {
+    const clamped = clamp01(norm01);
+    pitchBendRef.current = clamped;
+    setPitchBend(clamped);
+    channelsRef.current.forEach((ch) => {
+      if (!ch.power) return;
+      audioEngine.setPitchBend(ch.id, clamped);
+    });
+  }, []);
+
+  const sendModulationToChannels = useCallback((norm01: number) => {
+    const clamped = clamp01(norm01);
+    setModulation(clamped);
+    channelsRef.current.forEach((ch) => {
+      if (!ch.power) return;
+      audioEngine.setMidiCC(ch.id, 1, clamped);
+    });
+  }, []);
+
+  const springReturnPitchBend = useCallback(() => {
+    if (pbAnimRafRef.current !== null) {
+      cancelAnimationFrame(pbAnimRafRef.current);
+      pbAnimRafRef.current = null;
+    }
+    const startVal = pitchBendRef.current;
+    if (Math.abs(startVal - 0.5) < 0.002) {
+      sendPitchBendToChannels(0.5);
+      return;
+    }
+    const startTime = performance.now();
+    const durationMs = 115;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = startVal + (0.5 - startVal) * eased;
+      sendPitchBendToChannels(val);
+      if (t < 1) {
+        pbAnimRafRef.current = requestAnimationFrame(tick);
+      } else {
+        pbAnimRafRef.current = null;
+        sendPitchBendToChannels(0.5);
+      }
+    };
+
+    pbAnimRafRef.current = requestAnimationFrame(tick);
+  }, [sendPitchBendToChannels]);
 
   const isMidiHeldByOtherPointer = (midi: number, excludePointerId?: number) => {
     for (const [pid, state] of activePointersRef.current.entries()) {
@@ -142,7 +249,11 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
       } catch {}
     });
     activePointersRef.current.clear();
-    setActiveMidis([]);
+    pressedMidisRef.current.forEach((midi) => {
+      const el = keyElemMapRef.current.get(midi);
+      if (el) el.dataset.pressed = 'false';
+    });
+    pressedMidisRef.current.clear();
   }, []);
 
   const invalidateRect = useCallback(() => {
@@ -158,17 +269,31 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
 
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.hidden) releaseAllPointers();
+      if (document.hidden) {
+        releaseAllPointers();
+        if (pbPointerRef.current) {
+          pbPointerRef.current = null;
+          springReturnPitchBend();
+        }
+        modPointerRef.current = null;
+      }
     };
     const handleWindowPointerEnd = (e: PointerEvent) => {
       if (activePointersRef.current.has(e.pointerId)) {
         releasePointer(e.pointerId);
       }
+      if (pbPointerRef.current?.id === e.pointerId) {
+        pbPointerRef.current = null;
+        springReturnPitchBend();
+      }
+      if (modPointerRef.current?.id === e.pointerId) {
+        modPointerRef.current = null;
+      }
     };
 
     window.addEventListener('resize', invalidateRect);
     window.addEventListener('scroll', invalidateRect, true);
-    window.addEventListener('blur', releaseAllPointers);
+    window.addEventListener('blur', handleVisibility);
     window.addEventListener('pointerup', handleWindowPointerEnd);
     window.addEventListener('pointercancel', handleWindowPointerEnd);
     document.addEventListener('visibilitychange', handleVisibility);
@@ -176,13 +301,14 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     return () => {
       window.removeEventListener('resize', invalidateRect);
       window.removeEventListener('scroll', invalidateRect, true);
-      window.removeEventListener('blur', releaseAllPointers);
+      window.removeEventListener('blur', handleVisibility);
       window.removeEventListener('pointerup', handleWindowPointerEnd);
       window.removeEventListener('pointercancel', handleWindowPointerEnd);
       document.removeEventListener('visibilitychange', handleVisibility);
+      if (pbAnimRafRef.current !== null) cancelAnimationFrame(pbAnimRafRef.current);
       releaseAllPointers();
     };
-  }, [invalidateRect, releaseAllPointers, releasePointer]);
+  }, [invalidateRect, releaseAllPointers, releasePointer, springReturnPitchBend]);
 
   const hitTestKey = (clientX: number, clientY: number): KeyInfo | null => {
     const rect = readRect();
@@ -195,7 +321,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     const pctX = (relX / rect.width) * 100;
     const pctY = relY / rect.height;
 
-    if (pctY <= 0.62) {
+    if (pctY <= 0.64) {
       for (let i = 0; i < BLACK_KEYS.length; i++) {
         const k = BLACK_KEYS[i];
         if (pctX >= k.x && pctX <= k.x + k.width) return k;
@@ -210,12 +336,12 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   };
 
   const triggerNoteOnMatchingChannels = (midi: number): VoiceRef[] => {
-    if (masterMuted) return [];
+    if (masterMutedRef.current) return [];
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
     const triggered: VoiceRef[] = [];
 
-    channels.forEach((ch) => {
-      const audible = ch.power && !ch.mute && (!anySolo || ch.solo);
+    channelsRef.current.forEach((ch) => {
+      const audible = ch.power && !ch.mute && (!anySoloRef.current || ch.solo);
       if (!audible) return;
       if (!isMidiInChannelSplit(midi, ch.splitLo, ch.splitHi)) return;
 
@@ -223,7 +349,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
         ch.id,
         midi,
         freq,
-        100,
+        104,
         ch.engineType,
         ch.engineParams as Record<string, unknown>,
         {
@@ -247,17 +373,20 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     return [];
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleKeyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     containerRectRef.current = e.currentTarget.getBoundingClientRect();
 
+    if (e.pointerType === 'mouse' && activePointersRef.current.has(e.pointerId)) {
+      releasePointer(e.pointerId);
+    }
+
     const key = hitTestKey(e.clientX, e.clientY);
     if (!key) return;
 
-    // If a channel split button is armed, capture this key as the split boundary
-    if (isLearningSplit && onCaptureSplitNote) {
-      onCaptureSplitNote(key.midi);
+    if (isLearningSplitRef.current && onCaptureSplitNoteRef.current) {
+      onCaptureSplitNoteRef.current(key.midi);
       return;
     }
 
@@ -279,9 +408,14 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     syncVisualActiveNotes();
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleKeyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const prev = activePointersRef.current.get(e.pointerId);
     if (!prev) return;
+
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      releasePointer(e.pointerId);
+      return;
+    }
 
     const key = hitTestKey(e.clientX, e.clientY);
     if (!key) {
@@ -309,63 +443,301 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     syncVisualActiveNotes();
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleKeyPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     releasePointer(e.pointerId);
   };
 
-  const activeMidiSet = new Set(activeMidis);
+  const handleKeyPointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      releasePointer(e.pointerId);
+    }
+  };
+
+  // Pitch Bend wheel pointer handlers (spring return to 0.5)
+  const handlePbPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (pbAnimRafRef.current !== null) {
+      cancelAnimationFrame(pbAnimRafRef.current);
+      pbAnimRafRef.current = null;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const trackH = Math.max(48, rect.height - 14);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    pbPointerRef.current = {
+      id: e.pointerId,
+      startY: e.clientY,
+      startVal: pitchBendRef.current,
+      trackH,
+    };
+  };
+
+  const handlePbPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pbPointerRef.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      pbPointerRef.current = null;
+      springReturnPitchBend();
+      return;
+    }
+    const dy = drag.startY - e.clientY;
+    sendPitchBendToChannels(drag.startVal + dy / drag.trackH);
+  };
+
+  const handlePbPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pbPointerRef.current?.id !== e.pointerId) return;
+    pbPointerRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    springReturnPitchBend();
+  };
+
+  // Modulation wheel pointer handlers (continuous 0..1, holds position)
+  const handleModPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const trackH = Math.max(48, rect.height - 14);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    modPointerRef.current = {
+      id: e.pointerId,
+      startY: e.clientY,
+      startVal: modulation,
+      trackH,
+    };
+  };
+
+  const handleModPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = modPointerRef.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      modPointerRef.current = null;
+      return;
+    }
+    const dy = drag.startY - e.clientY;
+    sendModulationToChannels(drag.startVal + dy / drag.trackH);
+  };
+
+  const handleModPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (modPointerRef.current?.id !== e.pointerId) return;
+    modPointerRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+  };
+
+  const pbSemitones = (pitchBend - 0.5) * 4; // -2.0 .. +2.0 st
+  const pbActive = Math.abs(pitchBend - 0.5) > 0.015;
+  const modPct = Math.round(modulation * 100);
+  const pbNotchTopPct = 10 + (1 - pitchBend) * 80;
+  const modNotchTopPct = 10 + (1 - modulation) * 80;
 
   return (
     <div
-      ref={containerRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onLostPointerCapture={handlePointerUp}
-      className={`relative h-28 bg-[#040913] border-t border-white/[0.12] select-none shrink-0 overflow-hidden ${
-        isLearningSplit ? 'ring-2 ring-inset ring-cyan-400/70' : ''
-      }`}
+      data-vk-deck="true"
+      className="flex h-36 bg-[#070b14] border-t border-white/[0.14] shadow-[0_-10px_28px_rgba(0,0,0,0.65)] select-none shrink-0 overflow-hidden"
       style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' }}
     >
-      {/* White Keys */}
-      {WHITE_KEYS.map((key) => {
-        const isActive = activeMidiSet.has(key.midi);
-        const isC = key.midi % 12 === 0;
-        return (
+      {/* Left Hardware Cheek Block: Pitch Bend & Modulation Wheels */}
+      <div
+        data-vk-wheels="true"
+        className="w-[116px] sm:w-[132px] shrink-0 bg-gradient-to-b from-[#171d2c] via-[#0e131e] to-[#080b12] border-r-2 border-black/90 shadow-[inset_-1px_0_0_rgba(255,255,255,0.06)] px-2.5 py-2 flex items-stretch gap-2.5"
+      >
+        {/* Pitch Bend Wheel */}
+        <div className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0">
+          <span className="text-[9px] font-mono font-bold tracking-wider text-slate-400 leading-none">
+            PITCH
+          </span>
+
           <div
-            key={key.midi}
-            style={{ left: `${key.x}%`, width: `${key.width}%` }}
-            className={`absolute top-0 bottom-0 border-r border-slate-900/50 rounded-b-[4px] pointer-events-none transition-colors duration-75 ${
-              isActive
-                ? 'bg-gradient-to-b from-cyan-200 to-cyan-400 shadow-[inset_0_-6px_14px_rgba(8,145,178,0.45)]'
-                : 'bg-gradient-to-b from-slate-200 via-slate-50 to-white'
+            role="slider"
+            aria-label="Pitch Bend"
+            aria-valuemin={-2}
+            aria-valuemax={2}
+            aria-valuenow={Number(pbSemitones.toFixed(1))}
+            onPointerDown={handlePbPointerDown}
+            onPointerMove={handlePbPointerMove}
+            onPointerUp={handlePbPointerEnd}
+            onPointerCancel={handlePbPointerEnd}
+            onLostPointerCapture={handlePbPointerEnd}
+            onDoubleClick={() => sendPitchBendToChannels(0.5)}
+            onWheel={(e) => {
+              e.preventDefault();
+              sendPitchBendToChannels(pitchBend + (e.deltaY < 0 ? 0.08 : -0.08));
+            }}
+            title="Arraste para cima/baixo (retorno automático ao centro)"
+            className="relative flex-1 w-full max-w-[38px] rounded-md bg-[#03050a] border border-white/[0.1] shadow-[inset_0_3px_10px_rgba(0,0,0,0.95)] p-[3px] cursor-ns-resize flex items-stretch justify-center overflow-hidden"
+          >
+            {/* Center detent tick marks */}
+            <div className="pointer-events-none absolute inset-y-2 left-0.5 flex flex-col justify-between z-0">
+              <span className="w-1 h-px bg-white/20" />
+              <span className="w-1.5 h-px bg-cyan-400/60" />
+              <span className="w-1 h-px bg-white/20" />
+            </div>
+
+            {/* Cylindrical ribbed drum wheel */}
+            <div
+              className="relative w-[22px] h-full rounded-[4px] border border-white/[0.12] overflow-hidden shadow-[inset_0_8px_12px_rgba(0,0,0,0.85),inset_0_-8px_12px_rgba(0,0,0,0.85)]"
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(180deg, #272f41 0px, #272f41 3px, #121722 3px, #121722 6px)',
+                backgroundPositionY: `${Math.round((0.5 - pitchBend) * 44)}px`,
+              }}
+            >
+              {/* Luminous notch groove */}
+              <div
+                style={{ top: `${pbNotchTopPct}%` }}
+                className={`absolute left-0 right-0 -translate-y-1/2 h-[6px] border-y border-black/80 transition-colors duration-75 ${
+                  pbActive
+                    ? 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]'
+                    : 'bg-cyan-400/75 shadow-[0_0_5px_rgba(34,211,238,0.4)]'
+                }`}
+              />
+            </div>
+          </div>
+
+          <span
+            className={`text-[9.5px] font-mono tabular-nums leading-none ${
+              pbActive ? 'text-cyan-300 font-bold' : 'text-slate-400'
             }`}
           >
-            {isC && (
-              <span className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-mono font-semibold text-slate-500">
-                {key.noteName}
-              </span>
-            )}
-          </div>
-        );
-      })}
+            {pbSemitones >= 0 ? `+${pbSemitones.toFixed(1)}` : pbSemitones.toFixed(1)}
+          </span>
+        </div>
 
-      {/* Black Keys */}
-      {BLACK_KEYS.map((key) => {
-        const isActive = activeMidiSet.has(key.midi);
-        return (
+        {/* Modulation Wheel */}
+        <div className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0">
+          <span className="text-[9px] font-mono font-bold tracking-wider text-slate-400 leading-none">
+            MOD
+          </span>
+
           <div
-            key={key.midi}
-            style={{ left: `${key.x}%`, width: `${key.width}%` }}
-            className={`absolute top-0 h-[60%] z-10 rounded-b-[4px] border border-black/80 pointer-events-none transition-colors duration-75 ${
-              isActive
-                ? 'bg-gradient-to-b from-cyan-400 to-sky-600 shadow-[0_0_12px_rgba(34,211,238,0.6)]'
-                : 'bg-gradient-to-b from-[#1a2234] via-[#0b111e] to-[#04070e] shadow-[0_4px_8px_rgba(0,0,0,0.65)]'
+            role="slider"
+            aria-label="Modulation"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={modPct}
+            onPointerDown={handleModPointerDown}
+            onPointerMove={handleModPointerMove}
+            onPointerUp={handleModPointerEnd}
+            onPointerCancel={handleModPointerEnd}
+            onLostPointerCapture={handleModPointerEnd}
+            onDoubleClick={() => sendModulationToChannels(0)}
+            onWheel={(e) => {
+              e.preventDefault();
+              sendModulationToChannels(modulation + (e.deltaY < 0 ? 0.06 : -0.06));
+            }}
+            title="Arraste para cima/baixo (duplo clique para zerar)"
+            className="relative flex-1 w-full max-w-[38px] rounded-md bg-[#03050a] border border-white/[0.1] shadow-[inset_0_3px_10px_rgba(0,0,0,0.95)] p-[3px] cursor-ns-resize flex items-stretch justify-center overflow-hidden"
+          >
+            {/* Side scale ticks */}
+            <div className="pointer-events-none absolute inset-y-2 left-0.5 flex flex-col justify-between z-0">
+              <span className="w-1.5 h-px bg-amber-300/45" />
+              <span className="w-1 h-px bg-white/20" />
+              <span className="w-1.5 h-px bg-white/25" />
+            </div>
+
+            {/* Cylindrical ribbed drum wheel */}
+            <div
+              className="relative w-[22px] h-full rounded-[4px] border border-white/[0.12] overflow-hidden shadow-[inset_0_8px_12px_rgba(0,0,0,0.85),inset_0_-8px_12px_rgba(0,0,0,0.85)]"
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(180deg, #272f41 0px, #272f41 3px, #121722 3px, #121722 6px)',
+                backgroundPositionY: `${Math.round((1 - modulation) * 44)}px`,
+              }}
+            >
+              {/* Luminous notch groove */}
+              <div
+                style={{ top: `${modNotchTopPct}%` }}
+                className={`absolute left-0 right-0 -translate-y-1/2 h-[6px] border-y border-black/80 ${
+                  modPct > 0
+                    ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.85)]'
+                    : 'bg-slate-400/70'
+                }`}
+              />
+            </div>
+          </div>
+
+          <span
+            className={`text-[9.5px] font-mono tabular-nums leading-none ${
+              modPct > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'
             }`}
-          />
-        );
-      })}
+          >
+            {modPct}%
+          </span>
+        </div>
+      </div>
+
+      {/* Right 61-Key Realistic Keybed (C2..C7) */}
+      <div className="flex-1 min-w-0 flex flex-col bg-[#05080f]">
+        {/* Authentic crimson velvet damper felt strip along top edge of keys */}
+        <div
+          data-vk-felt="true"
+          className="h-[6px] shrink-0 bg-gradient-to-b from-[#450a12] via-[#881326] to-[#3b060d] border-b border-black/80 shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+        />
+
+        <div
+          ref={containerRef}
+          onPointerDown={handleKeyPointerDown}
+          onPointerMove={handleKeyPointerMove}
+          onPointerUp={handleKeyPointerUp}
+          onPointerCancel={handleKeyPointerUp}
+          onPointerLeave={handleKeyPointerLeave}
+          onLostPointerCapture={handleKeyPointerUp}
+          className={`relative flex-1 min-h-0 bg-[#05080f] overflow-hidden cursor-pointer ${
+            isLearningSplit ? 'ring-2 ring-inset ring-cyan-400/80' : ''
+          }`}
+        >
+          {/* White Ivory Keys */}
+          {WHITE_KEYS.map((key) => {
+            const isC = key.midi % 12 === 0;
+            return (
+              <div
+                key={key.midi}
+                ref={(el) => registerKeyElem(key.midi, el)}
+                data-vk-white="true"
+                data-pressed="false"
+                style={{ left: `${key.x}%`, width: `${key.width}%` }}
+                className="vk-white-key absolute top-0 bottom-[2px] border-r border-[#8d96a6] rounded-b-[4px] pointer-events-none"
+              >
+                {/* Realistic 3D front key-lip */}
+                <div className="vk-white-lip absolute bottom-0 inset-x-0 h-[7px] rounded-b-[3px] border-t border-black/10" />
+                {isC && (
+                  <span className="absolute bottom-[10px] left-1/2 -translate-x-1/2 text-[9px] font-mono font-bold text-slate-500/90 tracking-tighter">
+                    {key.noteName}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Black Ebony Keys */}
+          {BLACK_KEYS.map((key) => (
+            <div
+              key={key.midi}
+              ref={(el) => registerKeyElem(key.midi, el)}
+              data-vk-black="true"
+              data-pressed="false"
+              style={{ left: `${key.x}%`, width: `${key.width}%` }}
+              className="vk-black-key absolute top-0 h-[63%] z-10 rounded-b-[4px] border-x border-b border-black pointer-events-none"
+            >
+              {/* Angled glossy front slope of black key */}
+              <div className="vk-black-lip absolute bottom-[1px] left-[2px] right-[2px] h-[11px] rounded-b-[2px]" />
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

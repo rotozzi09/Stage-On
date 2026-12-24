@@ -3,6 +3,7 @@ import { Sliders } from 'lucide-react';
 import { Vst3PluginSlot } from '../types';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable } from '../MidiLearnContext';
+import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
 
 const MASTER_CONSOLE_IMAGE = '/src/assets/images/master_mixing_console_1797992016098.jpg';
 
@@ -121,18 +122,12 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [masterMuted]);
 
-  const dbValue =
-    masterVolume <= 0.001
-      ? '-∞ dB'
-      : `${(20 * Math.log10(masterVolume)).toFixed(1)} dB`;
+  const dbValue = formatFaderDb(masterVolume);
 
   const updateVolumeFromClientY = (clientY: number) => {
     const el = faderTrackRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const ratio = 1 - (clientY - rect.top) / rect.height;
-    const clamped = Math.max(0, Math.min(1, ratio));
-    onChangeMasterVolume(Number(clamped.toFixed(3)));
+    onChangeMasterVolume(computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY));
   };
 
   const handleFaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -340,7 +335,10 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
                 <div
                   className="absolute bottom-0 left-0 right-0 rounded-full"
                   style={{
-                    height: `${masterVolume * 100}%`,
+                    height:
+                      masterVolume <= 0.005
+                        ? '0px'
+                        : `calc(${masterVolume} * (100% - 38px) + 19px)`,
                     background: `linear-gradient(180deg, #e0f7ff 0%, ${MASTER_ACCENT.primary} 22%, ${MASTER_ACCENT.secondary} 100%)`,
                     boxShadow: `0 0 12px ${MASTER_ACCENT.glow}`,
                   }}
@@ -352,7 +350,10 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
                 aria-hidden="true"
                 className="pointer-events-none absolute bottom-0 w-[8px] rounded-full opacity-55 blur-[5px]"
                 style={{
-                  height: `${masterVolume * 100}%`,
+                  height:
+                    masterVolume <= 0.005
+                      ? '0px'
+                      : `calc(${masterVolume} * (100% - 38px) + 19px)`,
                   backgroundColor: MASTER_ACCENT.primary,
                 }}
               />
@@ -361,7 +362,7 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
               <div
                 className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[26px] h-[38px] rounded-[6px] flex items-center justify-center"
                 style={{
-                  bottom: `calc(${masterVolume * 100}% - 19px)`,
+                  bottom: `calc(${masterVolume} * (100% - 38px))`,
                   background: MASTER_ACCENT.capGradient,
                   boxShadow: `0 6px 14px rgba(0,0,0,0.72), 0 0 16px ${MASTER_ACCENT.glow}, inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 3px rgba(0,0,0,0.35)`,
                   border: '1px solid rgba(255,255,255,0.35)',

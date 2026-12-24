@@ -82,6 +82,7 @@ export interface TimbreFileEntry {
   categoryId: TimbreCategoryId;
   file?: File;
   nativeId?: string;
+  nativePath?: string;
 }
 
 export interface TimbreFolder {
@@ -156,6 +157,7 @@ export interface ChannelState {
     vstPluginName?: string;
     vstBypassed?: boolean;
     imagePath?: string;
+    nativePath?: string;
   };
 }
 
@@ -214,6 +216,10 @@ export interface PresetSlot {
   drumPads?: DrumPadState;
   masterVolume?: number;
   masterMuted?: boolean;
+  performanceSettings?: PerformanceSettingsState;
+  vstPlugins?: Vst3PluginSlot[];
+  vstRackJson?: string;
+  selectedFxChannelId?: string;
 }
 
 export interface ConnectedMidiDevice {
@@ -238,6 +244,7 @@ export interface MidiMapping {
 
 export interface AudioSettingsState {
   isStandalone: boolean;
+  hasControlPanel?: boolean;
   deviceType: string;
   deviceTypes: string[];
   outputDeviceName: string;

@@ -10,14 +10,12 @@ on:
       macos_runner:
         description: "Primary macOS runner pool"
         required: false
-        default: "macos-15"
+        default: "macos-latest"
         type: choice
         options:
-          - macos-15
-          - macos-15-intel
-          - macos-26
-          - macos-26-intel
           - macos-latest
+          - macos-15
+          - macos-26
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -71,65 +69,8 @@ jobs:
   build-macos-primary:
     name: macOS Intel & ARM64 (.app + VST3)
     needs: build-webui
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
-    timeout-minutes: 45
-    outputs:
-      runner_acquired: ${{ steps.acquired.outputs.ok }}
-
-    steps:
-      - name: Mark runner acquired
-        id: acquired
-        run: echo "ok=true" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download packaged WebUI (webui.zip)
-        uses: actions/download-artifact@v4
-        with:
-          name: stageon-webui
-          path: native-juce
-
-      - name: Verify WebUI bundle
-        run: ls -lh native-juce/webui.zip
-
-      - name: Build macOS Intel (x86_64) & ARM64 (arm64)
-        run: bash .github/scripts/build-macos.sh
-
-      - name: Upload macOS Intel Standalone (.app)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Stage-On-macOS-Intel-App
-          path: Stage-On-macOS-Intel-App.zip
-          if-no-files-found: error
-
-      - name: Upload macOS Intel VST3
-        uses: actions/upload-artifact@v4
-        with:
-          name: Stage-On-macOS-Intel-VST3
-          path: Stage-On-macOS-Intel-VST3.zip
-          if-no-files-found: error
-
-      - name: Upload macOS ARM64 Standalone (.app)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Stage-On-macOS-ARM64-App
-          path: Stage-On-macOS-ARM64-App.zip
-          if-no-files-found: error
-
-      - name: Upload macOS ARM64 VST3
-        uses: actions/upload-artifact@v4
-        with:
-          name: Stage-On-macOS-ARM64-VST3
-          path: Stage-On-macOS-ARM64-VST3.zip
-          if-no-files-found: error
-
-  build-macos-fallback-intel:
-    name: macOS Fallback (macos-15-intel)
-    needs: [build-webui, build-macos-primary]
-    if: ${{ !cancelled() && needs.build-macos-primary.result == 'failure' && needs.build-macos-primary.outputs.runner_acquired != 'true' }}
-    runs-on: macos-15-intel
-    timeout-minutes: 45
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
+    timeout-minutes: 55
     outputs:
       runner_acquired: ${{ steps.acquired.outputs.ok }}
 
@@ -183,10 +124,10 @@ jobs:
 
   build-macos-fallback-26:
     name: macOS Fallback (macos-26)
-    needs: [build-webui, build-macos-primary, build-macos-fallback-intel]
-    if: ${{ !cancelled() && needs.build-macos-primary.result == 'failure' && needs.build-macos-primary.outputs.runner_acquired != 'true' && needs.build-macos-fallback-intel.result == 'failure' && needs.build-macos-fallback-intel.outputs.runner_acquired != 'true' }}
+    needs: [build-webui, build-macos-primary]
+    if: ${{ !cancelled() && needs.build-macos-primary.result == 'failure' && needs.build-macos-primary.outputs.runner_acquired != 'true' }}
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
 
     steps:
       - name: Checkout repository
@@ -233,7 +174,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Windows x64 (Standalone EXE + VST3)
+    name: Windows x64 (Standalone EXE + VST3 + ASIO4ALL)
     needs: build-webui
     runs-on: windows-2022
 
@@ -254,17 +195,21 @@ jobs:
         shell: bash
         run: ls -lh native-juce/webui.zip
 
-      - name: Install Microsoft WebView2 SDK via NuGet
+      - name: Install Microsoft WebView2 SDK & Steinberg ASIO SDK
         shell: bash
         run: |
           mkdir -p native-juce/packages
           nuget install Microsoft.Web.WebView2 -Version 1.0.2210.55 -ExcludeVersion -OutputDirectory native-juce/packages
+          rm -rf native-juce/packages/asiosdk
+          git clone --depth 1 https://github.com/audiosdk/asio.git native-juce/packages/asiosdk
+          find native-juce/packages/asiosdk -iname "iasiodrv.h"
 
-      - name: Configure CMake (Visual Studio 17 2022 x64 + WebView2)
+      - name: Configure CMake (Visual Studio 17 2022 x64 + WebView2 + ASIO)
         shell: bash
         run: |
           cmake -S native-juce -B build-win -G "Visual Studio 17 2022" -A x64 \
-            -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -w "$PWD/native-juce/packages")"
+            -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -w "$PWD/native-juce/packages")" \
+            -DSTAGEON_ASIO_SDK_DIR="$(cygpath -w "$PWD/native-juce/packages/asiosdk")"
 
       - name: Build Native Windows Targets (Release)
         shell: bash

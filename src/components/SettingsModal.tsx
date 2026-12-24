@@ -49,6 +49,7 @@ interface SettingsModalProps {
   onRefreshMidi: () => void;
   onRefreshAudio: () => void;
   onOpenNativeAudioSettings?: () => void;
+  onOpenAudioControlPanel?: () => void;
   isNativeApp?: boolean;
 }
 
@@ -71,6 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRefreshMidi,
   onRefreshAudio,
   onOpenNativeAudioSettings,
+  onOpenAudioControlPanel,
   isNativeApp = false,
 }) => {
   const tapTimesRef = useRef<number[]>([]);
@@ -405,19 +407,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Audio Device Settings (real automatic hardware detection) */}
+          {/* 4. Audio Device Settings (real automatic hardware detection + ASIO4ALL support) */}
           <div className="space-y-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-cyan-300 font-bold">
                 <HardDrive className="w-4 h-4" />
                 <span>Configuração de Áudio</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {isNativeApp &&
+                  audioSettings.isStandalone &&
+                  (audioSettings.hasControlPanel || audioSettings.deviceType === 'ASIO') &&
+                  onOpenAudioControlPanel && (
+                    <button
+                      type="button"
+                      onClick={onOpenAudioControlPanel}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-[11px] text-emerald-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Painel ASIO
+                    </button>
+                  )}
                 {isNativeApp && audioSettings.isStandalone && onOpenNativeAudioSettings && (
                   <button
                     type="button"
                     onClick={onOpenNativeAudioSettings}
-                    className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] text-cyan-200 font-medium transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] text-cyan-200 font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Painel Nativo
                   </button>
@@ -425,7 +439,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={onRefreshAudio}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[11px] text-slate-200 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[11px] text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-cyan-300" />
                   <span>Detectar</span>
@@ -433,13 +447,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            {isNativeApp && !audioSettings.isStandalone && (
+              <div className="rounded-lg bg-[#050b16] border border-cyan-400/25 px-3 py-2 text-[11px] text-cyan-200">
+                Modo Plugin (VST3 / AU): o Sample Rate e o Buffer Size são definidos pela DAW / host atual.
+              </div>
+            )}
+
+            {isNativeApp &&
+              audioSettings.isStandalone &&
+              audioSettings.deviceType === 'Windows Audio' &&
+              audioSettings.sampleRates.length <= 1 &&
+              audioSettings.bufferSizes.length <= 1 && (
+                <div className="rounded-lg bg-[#050b16] border border-amber-400/30 px-3 py-2.5 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    O driver <strong>Windows Audio (Shared)</strong> trava Sample Rate e Buffer Size no padrão do mixer do Windows. Para ajustar livremente com baixa latência:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {audioSettings.deviceTypes.includes('ASIO') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateAudioSettings({
+                            ...audioSettings,
+                            deviceType: 'ASIO',
+                            outputDeviceName: '',
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-md bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        Usar ASIO / ASIO4ALL
+                      </button>
+                    )}
+                    {audioSettings.deviceTypes.includes('Windows Audio (Exclusive Mode)') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateAudioSettings({
+                            ...audioSettings,
+                            deviceType: 'Windows Audio (Exclusive Mode)',
+                            outputDeviceName: '',
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-100 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        Modo Exclusivo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 font-mono">
               <div className="space-y-1">
                 <span className="text-slate-400 text-[11px]">Driver de Áudio</span>
                 <select
                   value={audioSettings.deviceType}
-                  disabled={audioSettings.deviceTypes.length === 0}
-                  onChange={(e) => onUpdateAudioSettings({ ...audioSettings, deviceType: e.target.value })}
+                  disabled={audioSettings.deviceTypes.length === 0 || (isNativeApp && !audioSettings.isStandalone)}
+                  onChange={(e) =>
+                    onUpdateAudioSettings({
+                      ...audioSettings,
+                      deviceType: e.target.value,
+                      outputDeviceName: '',
+                    })
+                  }
                   className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08] disabled:opacity-60"
                 >
                   {audioSettings.deviceTypes.length === 0 ? (
@@ -455,10 +525,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <span className="text-slate-400 text-[11px]">Dispositivo de Saída (USB · Bluetooth · Sistema)</span>
+                <span className="text-slate-400 text-[11px]">Dispositivo de Saída (ASIO4ALL · USB · Sistema)</span>
                 <select
                   value={audioSettings.outputDeviceName}
-                  disabled={audioSettings.outputDevices.length === 0}
+                  disabled={audioSettings.outputDevices.length === 0 || (isNativeApp && !audioSettings.isStandalone)}
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, outputDeviceName: e.target.value })}
                   className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08] disabled:opacity-60"
                 >
@@ -478,8 +548,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="text-slate-400 text-[11px]">Sample Rate</span>
                 <select
                   value={audioSettings.sampleRate}
+                  disabled={
+                    (isNativeApp && !audioSettings.isStandalone) ||
+                    (isNativeApp && audioSettings.isStandalone && audioSettings.sampleRates.length <= 1)
+                  }
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, sampleRate: Number(e.target.value) })}
-                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08]"
+                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08] disabled:opacity-60 tabular-nums"
                 >
                   {(audioSettings.sampleRates.length > 0 ? audioSettings.sampleRates : [44100, 48000, 88200, 96000]).map((sr) => (
                     <option key={sr} value={sr}>
@@ -493,8 +567,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="text-slate-400 text-[11px]">Buffer Size (Samples)</span>
                 <select
                   value={audioSettings.bufferSize}
+                  disabled={
+                    (isNativeApp && !audioSettings.isStandalone) ||
+                    (isNativeApp && audioSettings.isStandalone && audioSettings.bufferSizes.length <= 1)
+                  }
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, bufferSize: Number(e.target.value) })}
-                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08]"
+                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08] disabled:opacity-60 tabular-nums"
                 >
                   {(audioSettings.bufferSizes.length > 0 ? audioSettings.bufferSizes : [64, 128, 256, 512, 1024]).map((bs) => (
                     <option key={bs} value={bs}>
@@ -506,7 +584,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <p className="text-[10.5px] text-slate-400 leading-relaxed pt-0.5">
-              Interfaces USB, saídas Bluetooth e dispositivos integrados são reconhecidos automaticamente ao conectar. Controladores MIDI de 5 pinos (DIN) conectados via adaptador USB-MIDI ou interface de áudio aparecem na seção de Controladores MIDI acima.
+              Interfaces USB, driver ASIO4ALL / ASIO nativo, saídas Bluetooth e dispositivos integrados são reconhecidos automaticamente. Controladores MIDI de 5 pinos (DIN) via USB-MIDI aparecem na seção acima.
             </p>
           </div>
 

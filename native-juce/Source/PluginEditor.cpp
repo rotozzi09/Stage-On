@@ -2,6 +2,7 @@
 #include "BinaryData.h"
 #include "StandaloneAudioHooks.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <vector>
@@ -108,7 +109,8 @@ int parseReverbType(const juce::String& s)
 juce::var summaryToVar(const stageon::LoadSummary& summary,
                        const juce::String& libraryIdOverride = {},
                        const juce::String& fileNameOverride = {},
-                       bool cancelled = false)
+                       bool cancelled = false,
+                       const juce::String& nativePath = {})
 {
     auto* obj = new juce::DynamicObject();
     obj->setProperty("cancelled", cancelled);
@@ -132,6 +134,9 @@ juce::var summaryToVar(const stageon::LoadSummary& summary,
     const auto fName = fileNameOverride.isNotEmpty() ? fileNameOverride : summary.fileName;
     if (fName.isNotEmpty())
         obj->setProperty("fileName", fName);
+
+    if (nativePath.isNotEmpty())
+        obj->setProperty("nativePath", nativePath);
 
     if (!summary.availablePresets.empty())
     {
@@ -273,6 +278,11 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
             {
                 StageOnStandaloneHooks::showAudioSettings();
                 complete(StageOnStandaloneHooks::isStandaloneAvailable());
+            })
+        .withNativeFunction("stageon_openAudioControlPanel",
+            [](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                complete(StageOnStandaloneHooks::openControlPanel());
             })
         .withNativeFunction("stageon_beginPresetTransition",
             [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
@@ -524,8 +534,17 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                 const auto libId = args[1].toString();
                 const int bank = args.size() >= 3 ? static_cast<int>(args[2]) : -1;
                 const int preset = args.size() >= 4 ? static_cast<int>(args[3]) : -1;
+                const auto nativePath = args.size() >= 5 ? args[4].toString() : juce::String();
 
-                audioProcessor.getSampleEngine().requestLoadChannelByLibraryId(ch, libId, bank, preset);
+                auto& engine = audioProcessor.getSampleEngine();
+                if (nativePath.isNotEmpty())
+                {
+                    const juce::File f(nativePath);
+                    if (f.existsAsFile())
+                        engine.registerLibraryFile(libId, f);
+                }
+
+                engine.requestLoadChannelByLibraryId(ch, libId, bank, preset);
 
                 stageon::LoadSummary queued;
                 queued.ok = true;
@@ -577,7 +596,126 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     queued.targetIndex = ch;
                     queued.libraryId = finalId;
                     queued.fileName = file.getFileName();
-                    (*completionHolder)(summaryToJson(queued, finalId, file.getFileName(), false));
+                    (*completionHolder)(juce::JSON::toString(
+                        summaryToVar(queued, finalId, file.getFileName(), false, file.getFullPathName()), true));
+                });
+            })
+        .withNativeFunction("stageon_pickTimbreFolder",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto completionHolder = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+                activeChooser = std::make_unique<juce::FileChooser>(
+                    "Selecionar pasta de timbres",
+                    juce::File::getSpecialLocation(juce::File::userHomeDirectory));
+
+                juce::Component::SafePointer<StageOnAudioProcessorEditor> safeThis(this);
+                const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
+                activeChooser->launchAsync(flags, [safeThis, completionHolder](const juce::FileChooser& chooser)
+                {
+                    auto* root = new juce::DynamicObject();
+                    const auto folder = chooser.getResult();
+                    if (safeThis == nullptr || !folder.isDirectory())
+                    {
+                        root->setProperty("cancelled", true);
+                        (*completionHolder)(juce::JSON::toString(juce::var(root)));
+                        return;
+                    }
+
+                    juce::Array<juce::File> files = folder.findChildFiles(
+                        juce::File::findFiles,
+                        true,
+                        "*.sf2;*.sf3;*.sfz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.npno;*.nsmp;*.nsmp3;*.nsmp4");
+
+                    if (files.isEmpty())
+                        files = folder.findChildFiles(juce::File::findFiles, true, "*");
+
+                    std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b)
+                    {
+                        return a.getFullPathName().compareNatural(b.getFullPathName()) < 0;
+                    });
+                    juce::Array<juce::var> entriesArr;
+                    auto& engine = safeThis->audioProcessor.getSampleEngine();
+                    const int maxEntries = juce::jmin(files.size(), 500);
+
+                    for (int i = 0; i < maxEntries; ++i)
+                    {
+                        const auto& f = files.getReference(i);
+                        if (!f.existsAsFile() || f.getFileName().startsWithChar('.'))
+                            continue;
+
+                        const auto libId = "native-" + juce::String::toHexString(f.getFullPathName().hashCode64());
+                        engine.registerLibraryFile(libId, f);
+
+                        auto* entryObj = new juce::DynamicObject();
+                        entryObj->setProperty("id", libId);
+                        entryObj->setProperty("nativeId", libId);
+                        entryObj->setProperty("nativePath", f.getFullPathName());
+                        entryObj->setProperty("name", f.getFileNameWithoutExtension());
+                        entryObj->setProperty("fileName", f.getFileName());
+                        entryObj->setProperty("relativePath", f.getRelativePathFrom(folder).replaceCharacter('\\', '/'));
+                        entryObj->setProperty("extension", f.getFileExtension().trimCharactersAtStart(".").toLowerCase());
+                        entriesArr.add(juce::var(entryObj));
+                    }
+
+                    root->setProperty("cancelled", false);
+                    root->setProperty("folderName", folder.getFileName());
+                    root->setProperty("entries", entriesArr);
+                    (*completionHolder)(juce::JSON::toString(juce::var(root)));
+                });
+            })
+        .withNativeFunction("stageon_pickTimbreFiles",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto completionHolder = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+                activeChooser = std::make_unique<juce::FileChooser>(
+                    "Selecionar timbres (.sf2, .sf3, .sfz, .wav, .aiff, .flac, .ogg, .mp3)",
+                    juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+                    "*.sf2;*.sf3;*.sfz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.npno;*.nsmp;*.nsmp3;*.nsmp4");
+
+                juce::Component::SafePointer<StageOnAudioProcessorEditor> safeThis(this);
+                const auto flags = juce::FileBrowserComponent::openMode
+                                 | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::canSelectMultipleItems;
+                activeChooser->launchAsync(flags, [safeThis, completionHolder](const juce::FileChooser& chooser)
+                {
+                    auto* root = new juce::DynamicObject();
+                    auto results = chooser.getResults();
+                    if (safeThis == nullptr || results.isEmpty())
+                    {
+                        root->setProperty("cancelled", true);
+                        (*completionHolder)(juce::JSON::toString(juce::var(root)));
+                        return;
+                    }
+
+                    std::sort(results.begin(), results.end(), [](const juce::File& a, const juce::File& b)
+                    {
+                        return a.getFullPathName().compareNatural(b.getFullPathName()) < 0;
+                    });
+                    juce::Array<juce::var> entriesArr;
+                    auto& engine = safeThis->audioProcessor.getSampleEngine();
+
+                    for (const auto& f : results)
+                    {
+                        if (!f.existsAsFile())
+                            continue;
+
+                        const auto libId = "native-" + juce::String::toHexString(f.getFullPathName().hashCode64());
+                        engine.registerLibraryFile(libId, f);
+
+                        auto* entryObj = new juce::DynamicObject();
+                        entryObj->setProperty("id", libId);
+                        entryObj->setProperty("nativeId", libId);
+                        entryObj->setProperty("nativePath", f.getFullPathName());
+                        entryObj->setProperty("name", f.getFileNameWithoutExtension());
+                        entryObj->setProperty("fileName", f.getFileName());
+                        entryObj->setProperty("relativePath", f.getFileName());
+                        entryObj->setProperty("extension", f.getFileExtension().trimCharactersAtStart(".").toLowerCase());
+                        entriesArr.add(juce::var(entryObj));
+                    }
+
+                    root->setProperty("cancelled", entriesArr.isEmpty());
+                    root->setProperty("entries", entriesArr);
+                    (*completionHolder)(juce::JSON::toString(juce::var(root)));
                 });
             })
         .withNativeFunction("stageon_uploadBegin",

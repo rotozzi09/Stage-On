@@ -42,6 +42,8 @@ import { midiToNoteName, noteNameToMidi, isMidiInChannelSplit } from './utils/mi
 import {
   isNativeJuce,
   nativePickTimbreFile,
+  nativePickTimbreFolder,
+  nativePickTimbreFiles,
   nativeGetLoadedPlugins,
   nativeRemovePlugin,
   nativeSetPluginParams,
@@ -50,6 +52,7 @@ import {
   nativeGetAudioState,
   nativeSetAudioSettings,
   nativeOpenAudioSettings,
+  nativeOpenAudioControlPanel,
 } from './utils/nativeBridge';
 
 const SUPPORTED_TIMBRE_EXTENSIONS = new Set([
@@ -144,6 +147,17 @@ const INITIAL_DRUM_PADS: DrumPadState = {
 
 const PRESET_STORAGE_KEY = 'stage_on_preset_slots_v1';
 const MIDI_MAPPINGS_STORAGE_KEY = 'stage_on_midi_mappings_v1';
+const TIMBRE_FOLDERS_STORAGE_KEY = 'stage_on_timbre_folders_v1';
+const PERF_STORAGE_KEY = 'stageon_perf_settings_v1';
+const VST_RACK_STORAGE_KEY = 'stageon_vst_rack_v1';
+const THEME_STORAGE_KEY = 'stageon_theme_v1';
+
+const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettingsState = {
+  bpm: 120,
+  syncDelayToBpm: false,
+  syncMagic1ToBpm: false,
+  masterEq: { lowDb: 0, midDb: 0, highDb: 0 },
+};
 
 const PAD_NOTE_FREQUENCIES: Record<string, number> = {
   C: 130.81,
@@ -195,8 +209,67 @@ const clonePads = (p: ContinuousPadState): ContinuousPadState => ({
   ...p,
   volume: typeof p.volume === 'number' ? p.volume : 0.85,
   octave: typeof p.octave === 'number' ? p.octave : 0,
-  activeNotes: [...p.activeNotes],
+  activeNotes: Array.isArray(p.activeNotes) && p.activeNotes.length > 0 ? [p.activeNotes[0]] : [],
 });
+
+const cloneDrumPads = (d?: DrumPadState): DrumPadState => ({
+  volume: typeof d?.volume === 'number' ? d.volume : INITIAL_DRUM_PADS.volume,
+  pads: Array.from({ length: 16 }, (_, idx) => {
+    const match = d?.pads?.find((p) => p && p.index === idx);
+    return {
+      index: idx,
+      name: typeof match?.name === 'string' ? match.name : '',
+      fileName: typeof match?.fileName === 'string' ? match.fileName : undefined,
+    };
+  }),
+});
+
+const clonePerformanceSettings = (p?: PerformanceSettingsState): PerformanceSettingsState => ({
+  bpm: typeof p?.bpm === 'number' ? Math.max(40, Math.min(240, p.bpm)) : 120,
+  syncDelayToBpm: Boolean(p?.syncDelayToBpm),
+  syncMagic1ToBpm: Boolean(p?.syncMagic1ToBpm),
+  masterEq: {
+    lowDb: typeof p?.masterEq?.lowDb === 'number' ? p.masterEq.lowDb : 0,
+    midDb: typeof p?.masterEq?.midDb === 'number' ? p.masterEq.midDb : 0,
+    highDb: typeof p?.masterEq?.highDb === 'number' ? p.masterEq.highDb : 0,
+  },
+});
+
+const cloneVstPlugins = (list?: Vst3PluginSlot[]): Vst3PluginSlot[] =>
+  Array.isArray(list) ? list.map((p) => ({ ...p })) : [];
+
+const loadInitialTimbreFolders = (): TimbreFolder[] => {
+  try {
+    const raw = localStorage.getItem(TIMBRE_FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((f) => f && typeof f.id === 'string' && Array.isArray(f.files))
+      .map((f) => ({
+        id: f.id,
+        name: typeof f.name === 'string' ? f.name : 'Pasta de Timbres',
+        categoryId: f.categoryId || 'pianos',
+        addedAt: typeof f.addedAt === 'number' ? f.addedAt : Date.now(),
+        files: f.files
+          .filter((entry: TimbreFileEntry) => entry && typeof entry.id === 'string' && typeof entry.fileName === 'string')
+          .map((entry: TimbreFileEntry) => ({
+            id: entry.id,
+            nativeId: entry.nativeId,
+            nativePath: entry.nativePath,
+            name: entry.name || entry.fileName,
+            fileName: entry.fileName,
+            relativePath: entry.relativePath || entry.fileName,
+            extension: entry.extension || 'bin',
+            folderId: entry.folderId || f.id,
+            categoryId: entry.categoryId || f.categoryId || 'pianos',
+          })),
+      }))
+      .filter((f) => f.files.length > 0);
+  } catch {
+    return [];
+  }
+};
 
 const loadInitialMidiMappings = (): Record<string, MidiMapping> => {
   try {
@@ -217,6 +290,7 @@ const createDefaultPresetSlots = (): PresetSlot[] =>
     stored: false,
     channels: cloneChannels(INITIAL_CHANNELS),
     pads: clonePads(INITIAL_PADS),
+    drumPads: cloneDrumPads(INITIAL_DRUM_PADS),
     masterVolume: 0.85,
     masterMuted: false,
   }));
@@ -237,8 +311,16 @@ const loadInitialPresetSlots = (): PresetSlot[] => {
         stored: Boolean(match.stored),
         channels: cloneChannels(match.channels),
         pads: match.pads ? clonePads(match.pads) : clonePads(INITIAL_PADS),
+        drumPads: match.drumPads ? cloneDrumPads(match.drumPads) : cloneDrumPads(INITIAL_DRUM_PADS),
         masterVolume: typeof match.masterVolume === 'number' ? match.masterVolume : 0.85,
         masterMuted: Boolean(match.masterMuted),
+        performanceSettings: match.performanceSettings
+          ? clonePerformanceSettings(match.performanceSettings)
+          : undefined,
+        vstPlugins: Array.isArray(match.vstPlugins) ? cloneVstPlugins(match.vstPlugins) : undefined,
+        vstRackJson: typeof match.vstRackJson === 'string' ? match.vstRackJson : undefined,
+        selectedFxChannelId:
+          typeof match.selectedFxChannelId === 'string' ? match.selectedFxChannelId : undefined,
       };
     });
   } catch {
@@ -262,10 +344,9 @@ export default function App() {
   const [masterMuted, setMasterMuted] = useState<boolean>(
     () => loadInitialPresetSlots()[0]?.masterMuted ?? false
   );
-  const [vstPlugins, setVstPlugins] = useState<Vst3PluginSlot[]>([]);
-  const PERF_STORAGE_KEY = 'stageon_perf_settings_v1';
-  const VST_RACK_STORAGE_KEY = 'stageon_vst_rack_v1';
-  const THEME_STORAGE_KEY = 'stageon_theme_v1';
+  const [vstPlugins, setVstPlugins] = useState<Vst3PluginSlot[]>(() =>
+    cloneVstPlugins(loadInitialPresetSlots()[0]?.vstPlugins)
+  );
 
   const [appTheme, setAppTheme] = useState<AppTheme>(() => {
     try {
@@ -286,28 +367,17 @@ export default function App() {
   }, [appTheme]);
 
   const [performanceSettings, setPerformanceSettings] = useState<PerformanceSettingsState>(() => {
-    const def: PerformanceSettingsState = {
-      bpm: 120,
-      syncDelayToBpm: false,
-      syncMagic1ToBpm: false,
-      masterEq: { lowDb: 0, midDb: 0, highDb: 0 },
-    };
+    const slot1 = loadInitialPresetSlots()[0];
+    if (slot1?.stored && slot1.performanceSettings) {
+      return clonePerformanceSettings(slot1.performanceSettings);
+    }
     try {
       const raw = localStorage.getItem(PERF_STORAGE_KEY);
-      if (!raw) return def;
+      if (!raw) return clonePerformanceSettings(DEFAULT_PERFORMANCE_SETTINGS);
       const p = JSON.parse(raw) as Partial<PerformanceSettingsState>;
-      return {
-        bpm: typeof p.bpm === 'number' ? Math.max(40, Math.min(240, p.bpm)) : 120,
-        syncDelayToBpm: Boolean(p.syncDelayToBpm),
-        syncMagic1ToBpm: Boolean(p.syncMagic1ToBpm),
-        masterEq: {
-          lowDb: typeof p.masterEq?.lowDb === 'number' ? p.masterEq.lowDb : 0,
-          midDb: typeof p.masterEq?.midDb === 'number' ? p.masterEq.midDb : 0,
-          highDb: typeof p.masterEq?.highDb === 'number' ? p.masterEq.highDb : 0,
-        },
-      };
+      return clonePerformanceSettings(p as PerformanceSettingsState);
     } catch {
-      return def;
+      return clonePerformanceSettings(DEFAULT_PERFORMANCE_SETTINGS);
     }
   });
 
@@ -362,9 +432,12 @@ export default function App() {
     const syncFromNative = async () => {
       let list = await nativeGetLoadedPlugins();
       if (!active) return;
+      const slot1 = presetSlots[0];
       if (list.length === 0) {
         try {
-          const savedRack = localStorage.getItem(VST_RACK_STORAGE_KEY);
+          const savedRack =
+            (slot1?.stored && typeof slot1.vstRackJson === 'string' ? slot1.vstRackJson : undefined) ||
+            localStorage.getItem(VST_RACK_STORAGE_KEY);
           if (savedRack && savedRack !== '[]') {
             await nativeRestorePluginRack(savedRack);
             list = await nativeGetLoadedPlugins();
@@ -374,19 +447,23 @@ export default function App() {
         }
       }
       if (!active) return;
+      const savedSlotsMeta = slot1?.vstPlugins || [];
       setVstPlugins(
-        list.map((p) => ({
-          id: p.id,
-          name: p.name,
-          fileName: p.path.split(/[\\/]/).pop() || p.name,
-          manufacturer: p.manufacturer,
-          format: p.format,
-          path: p.path,
-          hasEditor: p.hasEditor,
-          target: 'fxbus',
-          bypassed: p.bypassed,
-          mix: p.mix,
-        }))
+        list.map((p) => {
+          const savedMeta = savedSlotsMeta.find((sp) => sp.id === p.id || sp.path === p.path);
+          return {
+            id: p.id,
+            name: p.name,
+            fileName: p.path.split(/[\\/]/).pop() || p.name,
+            manufacturer: p.manufacturer,
+            format: p.format,
+            path: p.path,
+            hasEditor: p.hasEditor,
+            target: savedMeta?.target || 'fxbus',
+            bypassed: p.bypassed,
+            mix: p.mix,
+          };
+        })
       );
       vstRackHydratedRef.current = true;
     };
@@ -453,8 +530,16 @@ export default function App() {
             stored: Boolean(m.stored),
             channels: cloneChannels(m.channels),
             pads: m.pads ? clonePads(m.pads) : def.pads,
+            drumPads: m.drumPads ? cloneDrumPads(m.drumPads) : def.drumPads,
             masterVolume: typeof m.masterVolume === 'number' ? m.masterVolume : 0.85,
             masterMuted: Boolean(m.masterMuted),
+            performanceSettings: m.performanceSettings
+              ? clonePerformanceSettings(m.performanceSettings)
+              : undefined,
+            vstPlugins: Array.isArray(m.vstPlugins) ? cloneVstPlugins(m.vstPlugins) : undefined,
+            vstRackJson: typeof m.vstRackJson === 'string' ? m.vstRackJson : undefined,
+            selectedFxChannelId:
+              typeof m.selectedFxChannelId === 'string' ? m.selectedFxChannelId : undefined,
           };
         });
         setPresetSlots(sanitized);
@@ -465,6 +550,15 @@ export default function App() {
         if (current) {
           setChannels(cloneChannels(current.channels));
           setPads(clonePads(current.pads));
+          if (current.drumPads) setDrumPads(cloneDrumPads(current.drumPads));
+          setMasterVolume(typeof current.masterVolume === 'number' ? current.masterVolume : 0.85);
+          setMasterMuted(Boolean(current.masterMuted));
+          if (current.performanceSettings) {
+            setPerformanceSettings(clonePerformanceSettings(current.performanceSettings));
+          }
+          if (current.selectedFxChannelId) {
+            setSelectedFxChannelId(current.selectedFxChannelId);
+          }
           setPresetName(current.name);
         }
       }
@@ -505,14 +599,18 @@ export default function App() {
     }
   };
   const [isVst3Open, setIsVst3Open] = useState<boolean>(false);
-  const [timbreFolders, setTimbreFolders] = useState<TimbreFolder[]>([]);
+  const [timbreFolders, setTimbreFolders] = useState<TimbreFolder[]>(loadInitialTimbreFolders);
   const [pads, setPads] = useState<ContinuousPadState>(() =>
     clonePads(loadInitialPresetSlots()[0]?.pads || INITIAL_PADS)
   );
-  const [drumPads, setDrumPads] = useState<DrumPadState>(INITIAL_DRUM_PADS);
+  const [drumPads, setDrumPads] = useState<DrumPadState>(() =>
+    cloneDrumPads(loadInitialPresetSlots()[0]?.drumPads)
+  );
   const [lastDrumHit, setLastDrumHit] = useState<{ index: number; ts: number } | null>(null);
   const [showSidebar, setShowSidebar] = useState<boolean>(true);
-  const [selectedFxChannelId, setSelectedFxChannelId] = useState<string>('ch1');
+  const [selectedFxChannelId, setSelectedFxChannelId] = useState<string>(
+    () => loadInitialPresetSlots()[0]?.selectedFxChannelId || 'ch1'
+  );
   const [showFxDrawer, setShowFxDrawer] = useState<boolean>(false);
   const [showKeyboard, setShowKeyboard] = useState<boolean>(false);
   const [showPads, setShowPads] = useState<boolean>(false);
@@ -554,6 +652,19 @@ export default function App() {
 
   useEffect(() => {
     timbreFoldersRef.current = timbreFolders;
+    try {
+      const serializable = timbreFolders
+        .map((folder) => ({
+          ...folder,
+          files: folder.files
+            .filter((f) => Boolean(f.nativeId || f.nativePath))
+            .map(({ file: _file, ...rest }) => rest),
+        }))
+        .filter((folder) => folder.files.length > 0);
+      localStorage.setItem(TIMBRE_FOLDERS_STORAGE_KEY, JSON.stringify(serializable));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [timbreFolders]);
 
   useEffect(() => {
@@ -618,6 +729,7 @@ export default function App() {
 
   const [audioSettings, setAudioSettings] = useState<AudioSettingsState>({
     isStandalone: false,
+    hasControlPanel: false,
     deviceType: '',
     deviceTypes: [],
     outputDeviceName: '',
@@ -628,14 +740,16 @@ export default function App() {
     bufferSize: 128,
     bufferSizes: [64, 128, 256, 512, 1024],
   });
+  const audioUpdateInFlightRef = useRef<boolean>(false);
 
   const applyNativeAudioSnapshot = (state: Awaited<ReturnType<typeof nativeGetAudioState>>) => {
     if (!state) return;
     setAudioSettings((prev) => ({
       isStandalone: Boolean(state.isStandalone),
+      hasControlPanel: Boolean(state.hasControlPanel),
       deviceType: state.deviceType || prev.deviceType,
       deviceTypes: Array.isArray(state.deviceTypes) ? state.deviceTypes : prev.deviceTypes,
-      outputDeviceName: state.outputDeviceName || (state.outputDevices?.[0] ?? prev.outputDeviceName),
+      outputDeviceName: state.outputDeviceName ?? (state.outputDevices?.[0] ?? prev.outputDeviceName),
       outputDevices: Array.isArray(state.outputDevices) ? state.outputDevices : prev.outputDevices,
       inputDeviceName: state.inputDeviceName || '',
       sampleRate:
@@ -730,7 +844,9 @@ export default function App() {
     refreshAudioDevicesRef.current();
     refreshMidiRef.current?.();
     const timer = setInterval(() => {
-      refreshAudioDevicesRef.current();
+      if (!audioUpdateInFlightRef.current) {
+        refreshAudioDevicesRef.current();
+      }
     }, 3000);
     return () => clearInterval(timer);
   }, [isSettingsOpen]);
@@ -738,17 +854,23 @@ export default function App() {
   const handleUpdateAudioSettings = async (updated: AudioSettingsState) => {
     setAudioSettings(updated);
     if (isNativeJuce() && updated.isStandalone) {
-      const next = await nativeSetAudioSettings({
-        deviceType: updated.deviceType,
-        outputDeviceName: updated.outputDeviceName,
-        sampleRate: updated.sampleRate,
-        bufferSize: updated.bufferSize,
-        midiDeviceId: selectedMidiDeviceIdRef.current,
-      });
-      if (next?.ok === false && next.error) {
-        showLoadError(next.error);
-      } else {
-        applyNativeAudioSnapshot(next);
+      audioUpdateInFlightRef.current = true;
+      try {
+        const next = await nativeSetAudioSettings({
+          deviceType: updated.deviceType,
+          outputDeviceName: updated.outputDeviceName,
+          sampleRate: updated.sampleRate,
+          bufferSize: updated.bufferSize,
+          midiDeviceId: selectedMidiDeviceIdRef.current,
+        });
+        if (next) {
+          applyNativeAudioSnapshot(next);
+          if (next.ok === false && next.error) {
+            showLoadError(next.error);
+          }
+        }
+      } finally {
+        audioUpdateInFlightRef.current = false;
       }
     }
   };
@@ -816,8 +938,129 @@ export default function App() {
   };
 
   // Trigger OS folder picker for the chosen category (appends to existing folders!)
-  const handleRequestAddFolder = (categoryId: TimbreCategoryId) => {
+  const handleRequestAddFolder = async (categoryId: TimbreCategoryId) => {
     pendingCategoryRef.current = categoryId;
+
+    if (isNativeJuce()) {
+      const res = await nativePickTimbreFolder();
+      if (res.cancelled || !res.entries || res.entries.length === 0) return;
+      const folderId = `folder-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const entries: TimbreFileEntry[] = res.entries.map((item, idx) => ({
+        id: item.id || `${folderId}-file-${idx}`,
+        nativeId: item.nativeId || item.id,
+        nativePath: item.nativePath,
+        name: item.name,
+        fileName: item.fileName,
+        relativePath: item.relativePath || item.fileName,
+        extension: item.extension || 'bin',
+        folderId,
+        categoryId,
+      }));
+      const newFolder: TimbreFolder = {
+        id: folderId,
+        name: res.folderName || `Pasta ${new Date().toLocaleTimeString()}`,
+        categoryId,
+        files: entries,
+        addedAt: Date.now(),
+      };
+      setTimbreFolders((prev) => [...prev, newFolder]);
+      return;
+    }
+
+    const dirPicker =
+      window.top === window.self
+        ? (window as unknown as {
+            showDirectoryPicker?: () => Promise<{
+              name: string;
+              values: () => AsyncIterable<{
+                kind: 'file' | 'directory';
+                name: string;
+                getFile?: () => Promise<File>;
+                values?: () => AsyncIterable<unknown>;
+              }>;
+            }>;
+          }).showDirectoryPicker
+        : undefined;
+
+    if (typeof dirPicker === 'function') {
+      try {
+        const dirHandle = await dirPicker();
+        const collected: { file: File; rel: string }[] = [];
+        const walkDir = async (
+          handle: {
+            values: () => AsyncIterable<{
+              kind: 'file' | 'directory';
+              name: string;
+              getFile?: () => Promise<File>;
+              values?: () => AsyncIterable<unknown>;
+            }>;
+          },
+          prefix: string
+        ) => {
+          for await (const entry of handle.values()) {
+            if (collected.length >= 500) break;
+            if (entry.name.startsWith('.')) continue;
+            const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+            if (entry.kind === 'file' && entry.getFile) {
+              const file = await entry.getFile();
+              collected.push({ file, rel });
+            } else if (entry.kind === 'directory' && entry.values) {
+              await walkDir(
+                entry as {
+                  values: () => AsyncIterable<{
+                    kind: 'file' | 'directory';
+                    name: string;
+                    getFile?: () => Promise<File>;
+                    values?: () => AsyncIterable<unknown>;
+                  }>;
+                },
+                rel
+              );
+            }
+          }
+        };
+        await walkDir(dirHandle, dirHandle.name);
+        if (collected.length === 0) return;
+
+        const matched = collected.filter((c) => {
+          const ext = c.file.name.split('.').pop()?.toLowerCase() || '';
+          return SUPPORTED_TIMBRE_EXTENSIONS.has(ext);
+        });
+        const usable = matched.length > 0 ? matched : collected;
+        const folderId = `folder-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const entries: TimbreFileEntry[] = usable
+          .sort((a, b) => a.file.name.localeCompare(b.file.name))
+          .map((c, idx) => {
+            const ext = c.file.name.split('.').pop()?.toLowerCase() || '';
+            const baseName = ext ? c.file.name.slice(0, -(ext.length + 1)) : c.file.name;
+            return {
+              id: `${folderId}-file-${idx}`,
+              name: baseName,
+              fileName: c.file.name,
+              relativePath: c.rel,
+              extension: ext || 'bin',
+              folderId,
+              categoryId,
+              file: c.file,
+            };
+          });
+        setTimbreFolders((prev) => [
+          ...prev,
+          {
+            id: folderId,
+            name: dirHandle.name || `Pasta ${new Date().toLocaleTimeString()}`,
+            categoryId,
+            files: entries,
+            addedAt: Date.now(),
+          },
+        ]);
+        return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;
+        // Fallback to input below if blocked
+      }
+    }
+
     if (folderInputRef.current) {
       folderInputRef.current.value = '';
       folderInputRef.current.click();
@@ -876,8 +1119,46 @@ export default function App() {
   };
 
   // Trigger OS single-file picker for the chosen category ("Adicionar timbre")
-  const handleRequestAddFiles = (categoryId: TimbreCategoryId) => {
+  const handleRequestAddFiles = async (categoryId: TimbreCategoryId) => {
     pendingCategoryRef.current = categoryId;
+
+    if (isNativeJuce()) {
+      const res = await nativePickTimbreFiles();
+      if (res.cancelled || !res.entries || res.entries.length === 0) return;
+      const folderId = `single-files-${categoryId}`;
+      const stamp = Date.now();
+      const newEntries: TimbreFileEntry[] = res.entries.map((item, idx) => ({
+        id: item.id || `${folderId}-${stamp}-${idx}`,
+        nativeId: item.nativeId || item.id,
+        nativePath: item.nativePath,
+        name: item.name,
+        fileName: item.fileName,
+        relativePath: item.relativePath || item.fileName,
+        extension: item.extension || 'bin',
+        folderId,
+        categoryId,
+      }));
+      setTimbreFolders((prev) => {
+        const existing = prev.find((f) => f.id === folderId);
+        if (existing) {
+          const existingIds = new Set(existing.files.map((x) => x.id));
+          const merged = [...existing.files, ...newEntries.filter((x) => !existingIds.has(x.id))];
+          return prev.map((f) => (f.id === folderId ? { ...f, files: merged } : f));
+        }
+        return [
+          ...prev,
+          {
+            id: folderId,
+            name: 'Timbres Avulsos',
+            categoryId,
+            files: newEntries,
+            addedAt: stamp,
+          },
+        ];
+      });
+      return;
+    }
+
     if (singleFileInputRef.current) {
       singleFileInputRef.current.value = '';
       singleFileInputRef.current.click();
@@ -983,6 +1264,7 @@ export default function App() {
                 sampleFile: entry.fileName,
                 folderId: entry.folderId,
                 timbreId: entry.id,
+                nativePath: entry.nativePath,
                 imagePath: categoryMeta?.wallpaper,
               },
             }
@@ -990,8 +1272,14 @@ export default function App() {
       )
     );
 
-    if (entry.nativeId) {
-      const res = await audioEngine.loadChannelNativeById(channelId, entry.nativeId);
+    if (entry.nativeId || entry.nativePath) {
+      const res = await audioEngine.loadChannelNativeById(
+        channelId,
+        entry.nativeId || entry.id,
+        -1,
+        -1,
+        entry.nativePath || ''
+      );
       if (!res.ok) {
         showLoadError(res.error || `Falha ao carregar ${entry.fileName}.`);
       }
@@ -1051,6 +1339,7 @@ export default function App() {
     const entry: TimbreFileEntry = {
       id: libId,
       nativeId: libId,
+      nativePath: res.nativePath,
       name: displayName,
       fileName,
       relativePath: fileName,
@@ -1094,6 +1383,7 @@ export default function App() {
                 sampleFile: fileName,
                 folderId: `native-folder-${categoryId}`,
                 timbreId: libId,
+                nativePath: res.nativePath,
                 imagePath: categoryMeta?.wallpaper,
               },
             }
@@ -1119,6 +1409,7 @@ export default function App() {
                 sampleFile: undefined,
                 folderId: undefined,
                 timbreId: undefined,
+                nativePath: undefined,
                 imagePath: undefined,
               },
             }
@@ -1137,9 +1428,18 @@ export default function App() {
     setPads((prev) => ({ ...prev, enabled: false }));
   };
 
-  const handleStoreIntoSlot = (slotNumber: number) => {
+  const handleStoreIntoSlot = async (slotNumber: number) => {
     const finalName = presetName.trim() || `Preset ${slotNumber}`;
     setPresetName(finalName);
+
+    let vstRackJson: string | undefined;
+    if (isNativeJuce()) {
+      try {
+        vstRackJson = await nativeSerializePluginRack();
+      } catch {
+        vstRackJson = undefined;
+      }
+    }
 
     const updatedSlots = presetSlots.map((slotItem) =>
       slotItem.slot === slotNumber
@@ -1149,8 +1449,13 @@ export default function App() {
             stored: true,
             channels: cloneChannels(channels),
             pads: clonePads(pads),
+            drumPads: cloneDrumPads(drumPads),
             masterVolume,
             masterMuted,
+            performanceSettings: clonePerformanceSettings(performanceSettings),
+            vstPlugins: cloneVstPlugins(vstPlugins),
+            vstRackJson,
+            selectedFxChannelId,
           }
         : slotItem
     );
@@ -1183,7 +1488,7 @@ export default function App() {
 
   const handleSelectPresetSlot = async (slotNumber: number) => {
     if (isStoring) {
-      handleStoreIntoSlot(slotNumber);
+      await handleStoreIntoSlot(slotNumber);
       return;
     }
 
@@ -1195,15 +1500,30 @@ export default function App() {
 
     const restoredChannels = cloneChannels(target.channels);
     const restoredPads = clonePads(target.pads);
+    const nextMasterVol = typeof target.masterVolume === 'number' ? target.masterVolume : 0.85;
+    const nextMasterMuted = Boolean(target.masterMuted);
 
     setActivePresetSlot(slotNumber);
     setPresetName(target.name);
     setChannels(restoredChannels);
     setPads(restoredPads);
-    setMasterVolume(typeof target.masterVolume === 'number' ? target.masterVolume : 0.85);
-    setMasterMuted(Boolean(target.masterMuted));
+    if (target.drumPads) {
+      setDrumPads(cloneDrumPads(target.drumPads));
+    }
+    setMasterVolume(nextMasterVol);
+    setMasterMuted(nextMasterMuted);
+    audioEngine.setMasterVolume(nextMasterVol);
+    audioEngine.setMasterMuted(nextMasterMuted);
 
-    const activeFxChannel = restoredChannels.find((c) => c.id === selectedFxChannelId);
+    if (target.performanceSettings) {
+      setPerformanceSettings(clonePerformanceSettings(target.performanceSettings));
+    }
+
+    const nextFxChannelId = target.selectedFxChannelId || selectedFxChannelId;
+    if (target.selectedFxChannelId) {
+      setSelectedFxChannelId(target.selectedFxChannelId);
+    }
+    const activeFxChannel = restoredChannels.find((c) => c.id === nextFxChannelId);
     if (activeFxChannel && !activeFxChannel.power && showFxDrawer) {
       setShowFxDrawer(false);
     }
@@ -1214,25 +1534,75 @@ export default function App() {
       }
     }
 
+    // Restore VST3/AU rack state if stored with the preset (skip reload if identical)
+    if (isNativeJuce() && typeof target.vstRackJson === 'string') {
+      try {
+        const currentRackJson = await nativeSerializePluginRack();
+        if (currentRackJson !== target.vstRackJson) {
+          await nativeRestorePluginRack(target.vstRackJson);
+        }
+        const list = await nativeGetLoadedPlugins();
+        const savedMetaList = target.vstPlugins || [];
+        setVstPlugins(
+          list.map((p) => {
+            const savedMeta = savedMetaList.find((sp) => sp.id === p.id || sp.path === p.path);
+            return {
+              id: p.id,
+              name: p.name,
+              fileName: p.path.split(/[\\/]/).pop() || p.name,
+              manufacturer: p.manufacturer,
+              format: p.format,
+              path: p.path,
+              hasEditor: p.hasEditor,
+              target: savedMeta?.target || 'fxbus',
+              bypassed: p.bypassed,
+              mix: p.mix,
+            };
+          })
+        );
+      } catch {
+        // Ignore rack restore failures
+      }
+    } else if (Array.isArray(target.vstPlugins)) {
+      setVstPlugins(cloneVstPlugins(target.vstPlugins));
+    }
+
     // Sync loaded audio buffers with restored preset channels
+    const foldersSnapshot = timbreFoldersRef.current;
     await Promise.all(
       restoredChannels.map(async (ch) => {
         const sampleFile = ch.engineParams.sampleFile;
-        if (!sampleFile) {
+        const timbreId = ch.engineParams.timbreId;
+        const savedNativePath = ch.engineParams.nativePath;
+
+        if (!sampleFile && !timbreId && !savedNativePath) {
           audioEngine.clearChannelBuffer(ch.id);
           return;
         }
-        const exactFolderMatch = timbreFolders
-          .filter((f) => !ch.categoryId || f.categoryId === ch.categoryId)
-          .flatMap((f) => f.files)
-          .find((entry) => entry.fileName === sampleFile);
-        const fallbackMatch =
-          exactFolderMatch ||
-          timbreFolders.flatMap((f) => f.files).find((entry) => entry.fileName === sampleFile);
 
-        if (fallbackMatch?.nativeId) {
-          await audioEngine.loadChannelNativeById(ch.id, fallbackMatch.nativeId);
-        } else if (fallbackMatch?.file) {
+        const allEntries = foldersSnapshot.flatMap((f) => f.files);
+        const categoryEntries = foldersSnapshot
+          .filter((f) => !ch.categoryId || f.categoryId === ch.categoryId)
+          .flatMap((f) => f.files);
+
+        const findBestMatch = (list: TimbreFileEntry[]) =>
+          (timbreId && list.find((e) => e.id === timbreId || e.nativeId === timbreId)) ||
+          (savedNativePath && list.find((e) => e.nativePath === savedNativePath)) ||
+          (sampleFile && list.find((e) => e.fileName === sampleFile)) ||
+          undefined;
+
+        const fallbackMatch = findBestMatch(categoryEntries) || findBestMatch(allEntries);
+
+        if (fallbackMatch?.nativeId || fallbackMatch?.nativePath || timbreId || savedNativePath) {
+          const resolvedId = fallbackMatch?.nativeId || timbreId || savedNativePath || '';
+          const resolvedPath = fallbackMatch?.nativePath || savedNativePath || '';
+          if (resolvedId) {
+            await audioEngine.loadChannelNativeById(ch.id, resolvedId, -1, -1, resolvedPath);
+            return;
+          }
+        }
+
+        if (fallbackMatch?.file) {
           await audioEngine.loadChannelFile(ch.id, fallbackMatch.file);
         } else {
           audioEngine.clearChannelBuffer(ch.id);
@@ -1241,7 +1611,39 @@ export default function App() {
     );
   };
 
-  handleSelectPresetSlotRef.current = handleSelectPresetSlot;
+  handleSelectPresetSlotRef.current = (slotNumber: number) => {
+    void handleSelectPresetSlot(slotNumber);
+  };
+
+  // Reload Preset 1 native channel timbres from disk when launching inside JUCE desktop host
+  const initialPresetTimbresHydratedRef = useRef(false);
+  useEffect(() => {
+    if (initialPresetTimbresHydratedRef.current) return;
+    initialPresetTimbresHydratedRef.current = true;
+    if (!isNativeJuce()) return;
+
+    const initialList = channelsRef.current;
+    const allEntries = timbreFoldersRef.current.flatMap((f) => f.files);
+    void Promise.all(
+      initialList.map(async (ch) => {
+        const timbreId = ch.engineParams.timbreId;
+        const savedNativePath = ch.engineParams.nativePath;
+        const sampleFile = ch.engineParams.sampleFile;
+        if (!sampleFile && !timbreId && !savedNativePath) return;
+
+        const match: TimbreFileEntry | undefined =
+          (timbreId ? allEntries.find((e) => e.id === timbreId || e.nativeId === timbreId) : undefined) ||
+          (savedNativePath ? allEntries.find((e) => e.nativePath === savedNativePath) : undefined) ||
+          (sampleFile ? allEntries.find((e) => e.fileName === sampleFile) : undefined);
+
+        const resolvedId = match?.nativeId || timbreId || savedNativePath || '';
+        const resolvedPath = match?.nativePath || savedNativePath || '';
+        if (resolvedId) {
+          await audioEngine.loadChannelNativeById(ch.id, resolvedId, -1, -1, resolvedPath);
+        }
+      })
+    );
+  }, []);
 
   const clearMapping = (controlId: string) => {
     setMidiMappings((prev) => {
@@ -1330,9 +1732,7 @@ export default function App() {
           const note = controlId.slice('pad:note:'.length);
           setPads((prev) => ({
             ...prev,
-            activeNotes: prev.activeNotes.includes(note)
-              ? prev.activeNotes.filter((n) => n !== note)
-              : [...prev.activeNotes, note],
+            activeNotes: prev.activeNotes.includes(note) ? [] : [note],
           }));
         }
       }
@@ -1954,7 +2354,7 @@ export default function App() {
         onChangePresetName={setPresetName}
         activePresetSlot={activePresetSlot}
         presetSlots={presetSlots}
-        onSelectPresetSlot={handleSelectPresetSlot}
+        onSelectPresetSlot={(slot) => void handleSelectPresetSlot(slot)}
         onToggleStoreArm={handleToggleStoreArm}
         isStoring={isStoring}
         flashingPresetSlot={flashingPresetSlot}
@@ -2200,6 +2600,7 @@ export default function App() {
         }}
         onRefreshAudio={() => refreshAudioDevicesRef.current()}
         onOpenNativeAudioSettings={() => void nativeOpenAudioSettings()}
+        onOpenAudioControlPanel={() => void nativeOpenAudioControlPanel()}
         isNativeApp={isNativeJuce()}
       />
 

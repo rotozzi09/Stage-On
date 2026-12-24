@@ -4,6 +4,7 @@ import { ContinuousPadState, DrumPadState } from '../types';
 import { audioEngine } from '../audioEngine';
 import { FxKnob } from './FxKnob';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
+import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
 
 interface ContinuousPadStripProps {
   pads: ContinuousPadState;
@@ -186,9 +187,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
   }, [pads.enabled, masterMuted]);
 
   const handleToggleNote = (note: string) => {
-    const newNotes = pads.activeNotes.includes(note)
-      ? pads.activeNotes.filter((n) => n !== note)
-      : [...pads.activeNotes, note];
+    const newNotes = pads.activeNotes.includes(note) ? [] : [note];
 
     const next = { ...pads, activeNotes: newNotes };
     syncAudioPad(next);
@@ -245,10 +244,8 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
   const updateVolumeFromClientY = (clientY: number) => {
     const el = faderTrackRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const ratio = 1 - (clientY - rect.top) / rect.height;
-    const clamped = Math.max(0, Math.min(1, ratio));
-    const next = { ...pads, volume: Number(clamped.toFixed(3)) };
+    const clamped = computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY);
+    const next = { ...pads, volume: clamped };
     syncAudioPad(next);
     onUpdate(next);
   };
@@ -276,9 +273,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
   const updateDrumVolumeFromClientY = (clientY: number) => {
     const el = drumFaderTrackRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const ratio = 1 - (clientY - rect.top) / rect.height;
-    const clamped = Number(Math.max(0, Math.min(1, ratio)).toFixed(3));
+    const clamped = computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY);
     audioEngine.setDrumVolume(clamped);
     onUpdateDrumPads({ ...drumPads, volume: clamped });
   };
@@ -371,15 +366,9 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
     });
   };
 
-  const dbValue =
-    padVolume <= 0.001
-      ? '-∞ dB'
-      : `${(20 * Math.log10(padVolume)).toFixed(1)} dB`;
+  const dbValue = formatFaderDb(padVolume);
 
-  const drumDbValue =
-    drumVolume <= 0.001
-      ? '-∞ dB'
-      : `${(20 * Math.log10(drumVolume)).toFixed(1)} dB`;
+  const drumDbValue = formatFaderDb(drumVolume);
 
   const PAD_CUT_MIN = 200;
   const PAD_CUT_MAX = 8000;
@@ -485,7 +474,10 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                       <div
                         className="absolute bottom-0 left-0 right-0 rounded-full"
                         style={{
-                          height: `${padVolume * 100}%`,
+                          height:
+                            padVolume <= 0.005
+                              ? '0px'
+                              : `calc(${padVolume} * (100% - 38px) + 19px)`,
                           background: `linear-gradient(180deg, #e0f7ff 0%, ${PAD_ACCENT.primary} 22%, ${PAD_ACCENT.secondary} 100%)`,
                           boxShadow: `0 0 12px ${PAD_ACCENT.glow}`,
                         }}
@@ -496,7 +488,10 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                       aria-hidden="true"
                       className="pointer-events-none absolute bottom-0 w-[8px] rounded-full opacity-55 blur-[5px]"
                       style={{
-                        height: `${padVolume * 100}%`,
+                        height:
+                          padVolume <= 0.005
+                            ? '0px'
+                            : `calc(${padVolume} * (100% - 38px) + 19px)`,
                         backgroundColor: PAD_ACCENT.primary,
                       }}
                     />
@@ -504,7 +499,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                     <div
                       className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[26px] h-[38px] rounded-[6px] flex items-center justify-center"
                       style={{
-                        bottom: `calc(${padVolume * 100}% - 19px)`,
+                        bottom: `calc(${padVolume} * (100% - 38px))`,
                         background: PAD_ACCENT.capGradient,
                         boxShadow: `0 6px 14px rgba(0,0,0,0.72), 0 0 16px ${PAD_ACCENT.glow}, inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 3px rgba(0,0,0,0.35)`,
                         border: '1px solid rgba(255,255,255,0.35)',
@@ -523,8 +518,8 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                   <span>0</span>
                   <span>-6</span>
                   <span>-12</span>
-                  <span>-18</span>
                   <span>-24</span>
+                  <span>-48</span>
                   <span>-∞</span>
                 </div>
 
@@ -1037,7 +1032,10 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                       <div
                         className="absolute bottom-0 left-0 right-0 rounded-full"
                         style={{
-                          height: `${drumVolume * 100}%`,
+                          height:
+                            drumVolume <= 0.005
+                              ? '0px'
+                              : `calc(${drumVolume} * (100% - 38px) + 19px)`,
                           background: `linear-gradient(180deg, #fef3c7 0%, ${DRUM_ACCENT.primary} 22%, ${DRUM_ACCENT.secondary} 100%)`,
                           boxShadow: `0 0 12px ${DRUM_ACCENT.glow}`,
                         }}
@@ -1048,7 +1046,10 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                       aria-hidden="true"
                       className="pointer-events-none absolute bottom-0 w-[8px] rounded-full opacity-55 blur-[5px]"
                       style={{
-                        height: `${drumVolume * 100}%`,
+                        height:
+                          drumVolume <= 0.005
+                            ? '0px'
+                            : `calc(${drumVolume} * (100% - 38px) + 19px)`,
                         backgroundColor: DRUM_ACCENT.primary,
                       }}
                     />
@@ -1056,7 +1057,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                     <div
                       className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[26px] h-[38px] rounded-[6px] flex items-center justify-center"
                       style={{
-                        bottom: `calc(${drumVolume * 100}% - 19px)`,
+                        bottom: `calc(${drumVolume} * (100% - 38px))`,
                         background: DRUM_ACCENT.capGradient,
                         boxShadow: `0 6px 14px rgba(0,0,0,0.72), 0 0 16px ${DRUM_ACCENT.glow}, inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 3px rgba(0,0,0,0.35)`,
                         border: '1px solid rgba(255,255,255,0.35)',
@@ -1075,8 +1076,8 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                   <span>0</span>
                   <span>-6</span>
                   <span>-12</span>
-                  <span>-18</span>
                   <span>-24</span>
+                  <span>-48</span>
                   <span>-∞</span>
                 </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Plus, Trash2, Power, Sliders, Search, ExternalLink, RefreshCw } from 'lucide-react';
 import { ChannelState, Vst3PluginSlot } from '../types';
+import { FxKnob } from './FxKnob';
 import {
   isNativeJuce,
   nativeListInstalledPlugins,
@@ -251,38 +252,34 @@ export const Vst3Modal: React.FC<Vst3ModalProps> = ({
             </div>
           </div>
 
-          {channels.some((c) => c.power && c.vst3Enabled) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-              {channels
-                .filter((c) => c.power && c.vst3Enabled)
-                .map((ch) => (
-                  <div
-                    key={ch.id}
-                    className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#050b16] border border-emerald-400/25"
-                  >
-                    <span className="text-[10.5px] font-bold text-emerald-300 w-4">
-                      {CHANNEL_LETTERS[ch.id] || ch.id}
-                    </span>
-                    <span className="text-[10.5px] text-slate-200 truncate flex-1">{ch.name}</span>
-                    <span className="text-[9.5px] font-mono text-slate-400">SEND</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      value={ch.vst3Send ?? 1}
-                      onChange={(e) =>
-                        onUpdateChannel({ ...ch, vst3Send: Number(e.target.value) })
-                      }
-                      className="w-20 accent-emerald-400 cursor-pointer"
-                    />
-                    <span className="text-[10px] font-mono tabular-nums text-emerald-200 w-8 text-right">
-                      {Math.round((ch.vst3Send ?? 1) * 100)}%
-                    </span>
-                  </div>
-                ))}
-            </div>
-          )}
+          {/* Always-visible VST3 Send Knobs for all channels (dimmed when inactive, bright when enabled) */}
+          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 pt-1">
+            {channels.map((ch) => {
+              const letter = CHANNEL_LETTERS[ch.id] || ch.id.toUpperCase();
+              const isActive = Boolean(ch.power && ch.vst3Enabled);
+              const sendVal = ch.vst3Send ?? 1;
+              return (
+                <div
+                  key={ch.id}
+                  className={`flex flex-col items-center py-1.5 px-1 rounded-xl border transition-all ${
+                    isActive
+                      ? 'bg-[#050b16] border-emerald-400/35'
+                      : 'bg-[#050b16]/50 border-white/[0.05] opacity-35'
+                  }`}
+                >
+                  <FxKnob
+                    label={`${letter} · SEND`}
+                    valueDisplay={`${Math.round(sendVal * 100)}%`}
+                    norm={sendVal}
+                    defaultNorm={1}
+                    disabled={!isActive}
+                    accentColor="#34d399"
+                    onChangeNorm={(norm) => onUpdateChannel({ ...ch, vst3Send: norm })}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {errorMsg && (

@@ -98,6 +98,7 @@ public:
     void release();
 
     // Asynchronous background-thread loading (never blocks message or audio threads)
+    void registerLibraryFile(const juce::String& libraryId, const juce::File& file);
     void requestLoadChannelFile(int channelIndex, const juce::String& libraryId, const juce::File& file,
                                 int targetBank = -1, int targetPreset = -1);
     void requestLoadChannelByLibraryId(int channelIndex, const juce::String& libraryId,
