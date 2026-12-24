@@ -48,6 +48,8 @@ export interface ChannelFxParams {
     feedback: number;
     dryWet: number;
     pingPong: boolean;
+    filter?: number;
+    analog?: number;
   };
   mod2: {
     enabled: boolean;
@@ -285,15 +287,29 @@ class NativeAudioEngineBridge {
       octave: params.nativeMeta?.octave ?? 0,
       transpose: params.nativeMeta?.transpose ?? 0,
       fxEnabled: params.fxEnabled,
-      reverbWet: params.reverb.enabled ? params.reverb.dryWet : 0,
+      mod1Type: params.mod1.type,
+      mod1Rate: params.mod1.rate,
+      mod1Amount: params.mod1.enabled ? params.mod1.amount : 0,
+      ampModel: params.ampEq.model,
+      drive: params.ampEq.enabled ? params.ampEq.drive : 0,
+      ampBass: params.ampEq.enabled ? params.ampEq.bass : 0.5,
+      ampMid: params.ampEq.enabled ? params.ampEq.mid : 0.5,
+      ampTreble: params.ampEq.enabled ? params.ampEq.treble : 0.5,
+      ampMidFreq: params.ampEq.midFreq,
       delayWet: params.delay.enabled ? params.delay.dryWet : 0,
       delayMs: params.delay.delayMs,
       delayFeedback: params.delay.feedback,
       delayPingPong: params.delay.pingPong,
+      delayFilter: params.delay.filter ?? 0,
+      delayAnalog: params.delay.analog ?? 0,
       compAmount: params.comp.enabled ? params.comp.amount : 0,
       compFast: params.comp.fast,
-      drive: params.ampEq.enabled ? params.ampEq.drive : 0,
+      mod2Type: params.mod2.type,
+      mod2Rate: params.mod2.rate,
       chorusWet: params.mod2.enabled ? params.mod2.amount : 0,
+      reverbType: params.reverb.type,
+      reverbBright: params.reverb.bright,
+      reverbWet: params.reverb.enabled ? params.reverb.dryWet : 0,
       magic1Amount: params.magic1?.enabled ? params.magic1.amount : 0,
       magic2Amount: params.magic2?.enabled ? params.magic2.amount : 0,
       magic1Sync: params.magic1?.sync ?? false,
@@ -391,12 +407,14 @@ class NativeAudioEngineBridge {
     cutoff: number,
     plusFifth = false,
     plusOctave = false,
-    volume = 1
+    volume = 1,
+    octave = 0
   ) {
     if (!isNativeJuce()) return;
     this.ensurePolling();
     const firstFreq = frequencies[0] || 130.81;
-    const rootMidi = Math.max(24, Math.min(96, Math.round(69 + 12 * Math.log2(firstFreq / 440))));
+    const baseMidi = Math.round(69 + 12 * Math.log2(firstFreq / 440));
+    const rootMidi = Math.max(12, Math.min(108, baseMidi + Math.round(octave) * 12));
     const shimmer = plusOctave ? 0.85 : plusFifth ? 0.55 : 0.2;
     const toneMode = plusFifth ? 1 : 0;
     const effVol = Math.max(0, Math.min(1, level * volume));

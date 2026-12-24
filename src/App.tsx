@@ -22,6 +22,7 @@ import {
   FilterModel,
   ReverbType,
   PerformanceSettingsState,
+  AppTheme,
 } from './types';
 import { MidiLearnProvider, ArmedMidiTarget, formatMidiMappingBadge } from './MidiLearnContext';
 import { Header } from './components/Header';
@@ -46,6 +47,9 @@ import {
   nativeSetPluginParams,
   nativeSerializePluginRack,
   nativeRestorePluginRack,
+  nativeGetAudioState,
+  nativeSetAudioSettings,
+  nativeOpenAudioSettings,
 } from './utils/nativeBridge';
 
 const SUPPORTED_TIMBRE_EXTENSIONS = new Set([
@@ -95,7 +99,7 @@ const createEmptyChannel = (index: number): ChannelState => ({
   splitLo: 'C1',
   splitHi: 'G6',
   velocityCurve: 'medium',
-  midiChannel: index,
+  midiChannel: 'omni',
   vst3Enabled: false,
   fxChain: {
     enabled: true,
@@ -126,6 +130,7 @@ const INITIAL_PADS: ContinuousPadState = {
   shimmer: 0,
   plusFifth: false,
   plusOctave: false,
+  octave: 0,
   activeNotes: [],
 };
 
@@ -189,6 +194,7 @@ const cloneChannels = (list: ChannelState[]): ChannelState[] =>
 const clonePads = (p: ContinuousPadState): ContinuousPadState => ({
   ...p,
   volume: typeof p.volume === 'number' ? p.volume : 0.85,
+  octave: typeof p.octave === 'number' ? p.octave : 0,
   activeNotes: [...p.activeNotes],
 });
 
@@ -259,6 +265,25 @@ export default function App() {
   const [vstPlugins, setVstPlugins] = useState<Vst3PluginSlot[]>([]);
   const PERF_STORAGE_KEY = 'stageon_perf_settings_v1';
   const VST_RACK_STORAGE_KEY = 'stageon_vst_rack_v1';
+  const THEME_STORAGE_KEY = 'stageon_theme_v1';
+
+  const [appTheme, setAppTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === 'cartoon' ? 'cartoon' : 'default';
+    } catch {
+      return 'default';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = appTheme;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, appTheme);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [appTheme]);
 
   const [performanceSettings, setPerformanceSettings] = useState<PerformanceSettingsState>(() => {
     const def: PerformanceSettingsState = {
@@ -397,6 +422,7 @@ export default function App() {
       midiMappings,
       performanceSettings,
       vstRackJson: rackJson,
+      theme: appTheme,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -415,6 +441,7 @@ export default function App() {
         midiMappings?: Record<string, MidiMapping>;
         performanceSettings?: PerformanceSettingsState;
         vstRackJson?: string;
+        theme?: AppTheme;
       };
       if (Array.isArray(parsed.presetSlots) && parsed.presetSlots.length > 0) {
         const sanitized = createDefaultPresetSlots().map((def) => {
@@ -446,6 +473,9 @@ export default function App() {
       }
       if (parsed.performanceSettings) {
         setPerformanceSettings(parsed.performanceSettings);
+      }
+      if (parsed.theme === 'default' || parsed.theme === 'cartoon') {
+        setAppTheme(parsed.theme);
       }
       if (typeof parsed.vstRackJson === 'string') {
         try {
@@ -499,14 +529,17 @@ export default function App() {
   const [midiAccessStatus, setMidiAccessStatus] = useState<'ready' | 'unsupported' | 'denied'>('ready');
 
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const singleFileInputRef = useRef<HTMLInputElement>(null);
   const stageMainRef = useRef<HTMLElement>(null);
   const pendingCategoryRef = useRef<TimbreCategoryId>('pianos');
   const storeFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mappedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelsRef = useRef<ChannelState[]>(channels);
+  const timbreFoldersRef = useRef<TimbreFolder[]>(timbreFolders);
   const masterMutedRef = useRef<boolean>(masterMuted);
   const selectedMidiDeviceIdRef = useRef<string>(selectedMidiDeviceId);
   const refreshMidiRef = useRef<(() => void) | null>(null);
+  const stepChannelTimbreRef = useRef<((channelId: string, dir: -1 | 1) => void) | null>(null);
   const listeningSplitRef = useRef<{ channelId: string; bound: 'lo' | 'hi' } | null>(listeningSplit);
   const midiLearnActiveRef = useRef<boolean>(midiLearnActive);
   const armedTargetRef = useRef<ArmedMidiTarget | null>(armedTarget);
@@ -518,6 +551,10 @@ export default function App() {
   useEffect(() => {
     channelsRef.current = channels;
   }, [channels]);
+
+  useEffect(() => {
+    timbreFoldersRef.current = timbreFolders;
+  }, [timbreFolders]);
 
   useEffect(() => {
     selectedMidiDeviceIdRef.current = selectedMidiDeviceId;
@@ -570,7 +607,8 @@ export default function App() {
       pads.cutoff,
       pads.plusFifth,
       pads.plusOctave,
-      padVol
+      padVol,
+      pads.octave ?? 0
     );
   }, [pads]);
 
@@ -579,17 +617,148 @@ export default function App() {
   }, [drumPads.volume]);
 
   const [audioSettings, setAudioSettings] = useState<AudioSettingsState>({
-    isStandalone: true,
-    deviceType: 'CoreAudio',
-    deviceTypes: ['CoreAudio', 'ASIO', 'WASAPI'],
-    outputDeviceName: 'Default Output',
-    outputDevices: ['Default Output', 'Universal Audio Apollo', 'Focusrite Scarlett'],
-    inputDeviceName: 'MIDI USB Keyboard',
+    isStandalone: false,
+    deviceType: '',
+    deviceTypes: [],
+    outputDeviceName: '',
+    outputDevices: [],
+    inputDeviceName: '',
     sampleRate: 48000,
     sampleRates: [44100, 48000, 88200, 96000],
     bufferSize: 128,
     bufferSizes: [64, 128, 256, 512, 1024],
   });
+
+  const applyNativeAudioSnapshot = (state: Awaited<ReturnType<typeof nativeGetAudioState>>) => {
+    if (!state) return;
+    setAudioSettings((prev) => ({
+      isStandalone: Boolean(state.isStandalone),
+      deviceType: state.deviceType || prev.deviceType,
+      deviceTypes: Array.isArray(state.deviceTypes) ? state.deviceTypes : prev.deviceTypes,
+      outputDeviceName: state.outputDeviceName || (state.outputDevices?.[0] ?? prev.outputDeviceName),
+      outputDevices: Array.isArray(state.outputDevices) ? state.outputDevices : prev.outputDevices,
+      inputDeviceName: state.inputDeviceName || '',
+      sampleRate:
+        typeof state.sampleRate === 'number' && state.sampleRate > 0
+          ? Math.round(state.sampleRate)
+          : prev.sampleRate,
+      sampleRates:
+        Array.isArray(state.sampleRates) && state.sampleRates.length > 0
+          ? state.sampleRates
+          : prev.sampleRates,
+      bufferSize:
+        typeof state.bufferSize === 'number' && state.bufferSize > 0
+          ? state.bufferSize
+          : prev.bufferSize,
+      bufferSizes:
+        Array.isArray(state.bufferSizes) && state.bufferSizes.length > 0
+          ? state.bufferSizes
+          : prev.bufferSizes,
+    }));
+
+    if (Array.isArray(state.midiInputs)) {
+      const nativeMidi: ConnectedMidiDevice[] = state.midiInputs.map((m) => ({
+        id: m.id,
+        name: m.name || 'Dispositivo MIDI',
+        manufacturer: 'MIDI do Sistema (USB / DIN)',
+        state: 'connected',
+      }));
+      setMidiDevices((prev) => {
+        // Prefer native list inside desktop JUCE (supports macOS WKWebView + Windows WebView2 + 5-pin DIN adapters)
+        const same =
+          prev.length === nativeMidi.length &&
+          prev.every((d, i) => d.id === nativeMidi[i].id && d.name === nativeMidi[i].name);
+        return same ? prev : nativeMidi;
+      });
+      if (nativeMidi.length > 0) {
+        setMidiAccessStatus('ready');
+      }
+    }
+  };
+
+  const refreshAudioDevicesRef = useRef<() => void>(() => {});
+  refreshAudioDevicesRef.current = async () => {
+    if (isNativeJuce()) {
+      const state = await nativeGetAudioState();
+      applyNativeAudioSnapshot(state);
+      return;
+    }
+
+    // Browser preview: auto-detect real connected audio output devices (USB, Bluetooth, built-in)
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        const outputs = list
+          .filter((d) => d.kind === 'audiooutput')
+          .map((d) => d.label?.trim() || '')
+          .filter((label) => label.length > 0);
+        const uniqueOutputs = Array.from(new Set(outputs));
+        setAudioSettings((prev) => ({
+          ...prev,
+          isStandalone: false,
+          deviceType: prev.deviceType || 'Sistema',
+          deviceTypes: ['Sistema'],
+          outputDevices: uniqueOutputs,
+          outputDeviceName: uniqueOutputs.includes(prev.outputDeviceName)
+            ? prev.outputDeviceName
+            : uniqueOutputs[0] || '',
+        }));
+      } catch {
+        // Browser denied device enumeration
+      }
+    }
+  };
+
+  // Auto-detect connected audio & MIDI hardware on startup and on hot-plug
+  useEffect(() => {
+    refreshAudioDevicesRef.current();
+    const md = navigator.mediaDevices;
+    const onDeviceChange = () => refreshAudioDevicesRef.current();
+    if (md && typeof md.addEventListener === 'function') {
+      md.addEventListener('devicechange', onDeviceChange);
+    }
+    return () => {
+      if (md && typeof md.removeEventListener === 'function') {
+        md.removeEventListener('devicechange', onDeviceChange);
+      }
+    };
+  }, []);
+
+  // Re-scan hardware automatically when Settings opens and poll gently for USB/Bluetooth hot-plug
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    refreshAudioDevicesRef.current();
+    refreshMidiRef.current?.();
+    const timer = setInterval(() => {
+      refreshAudioDevicesRef.current();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [isSettingsOpen]);
+
+  const handleUpdateAudioSettings = async (updated: AudioSettingsState) => {
+    setAudioSettings(updated);
+    if (isNativeJuce() && updated.isStandalone) {
+      const next = await nativeSetAudioSettings({
+        deviceType: updated.deviceType,
+        outputDeviceName: updated.outputDeviceName,
+        sampleRate: updated.sampleRate,
+        bufferSize: updated.bufferSize,
+        midiDeviceId: selectedMidiDeviceIdRef.current,
+      });
+      if (next?.ok === false && next.error) {
+        showLoadError(next.error);
+      } else {
+        applyNativeAudioSnapshot(next);
+      }
+    }
+  };
+
+  const handleSelectMidiDevice = (deviceId: string) => {
+    setSelectedMidiDeviceId(deviceId);
+    if (isNativeJuce()) {
+      void nativeSetAudioSettings({ midiDeviceId: deviceId });
+    }
+  };
 
   const [loadErrorToast, setLoadErrorToast] = useState<string | null>(null);
   const loadErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -706,17 +875,99 @@ export default function App() {
     setTimbreFolders((prev) => [...prev, newFolder]);
   };
 
+  // Trigger OS single-file picker for the chosen category ("Adicionar timbre")
+  const handleRequestAddFiles = (categoryId: TimbreCategoryId) => {
+    pendingCategoryRef.current = categoryId;
+    if (singleFileInputRef.current) {
+      singleFileInputRef.current.value = '';
+      singleFileInputRef.current.click();
+    }
+  };
+
+  const handleTimbreFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const categoryId = pendingCategoryRef.current;
+    const filesArray = Array.from(fileList);
+    const folderId = `single-files-${categoryId}`;
+    const stamp = Date.now();
+
+    const newEntries: TimbreFileEntry[] = filesArray
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((f, idx) => {
+        const ext = f.name.split('.').pop()?.toLowerCase() || '';
+        const baseName = ext ? f.name.slice(0, -(ext.length + 1)) : f.name;
+        return {
+          id: `${folderId}-${stamp}-${idx}`,
+          name: baseName,
+          fileName: f.name,
+          relativePath: f.name,
+          extension: ext || 'bin',
+          folderId,
+          categoryId,
+          file: f,
+        };
+      });
+
+    setTimbreFolders((prev) => {
+      const existing = prev.find((f) => f.id === folderId);
+      if (existing) {
+        return prev.map((f) =>
+          f.id === folderId ? { ...f, files: [...f.files, ...newEntries] } : f
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: folderId,
+          name: 'Timbres Avulsos',
+          categoryId,
+          files: newEntries,
+          addedAt: stamp,
+        },
+      ];
+    });
+  };
+
   // Remove ONLY one selected folder (never reset all folders)
   const handleRemoveFolder = (folderId: string) => {
     setTimbreFolders((prev) => prev.filter((f) => f.id !== folderId));
   };
 
-  // Load a user timbre onto a channel and automatically apply its category wallpaper
+  const getChannelAvailableTimbres = (
+    channel: ChannelState,
+    foldersList: TimbreFolder[]
+  ): TimbreFileEntry[] => {
+    if (channel.engineParams.folderId) {
+      const exactFolder = foldersList.find((f) => f.id === channel.engineParams.folderId);
+      if (exactFolder && exactFolder.files.length > 0) {
+        return exactFolder.files;
+      }
+    }
+    if (channel.categoryId) {
+      const catFiles = foldersList
+        .filter((f) => f.categoryId === channel.categoryId)
+        .flatMap((f) => f.files);
+      if (catFiles.length > 0) {
+        return catFiles;
+      }
+    }
+    if (foldersList.length > 0) {
+      return foldersList.flatMap((f) => f.files);
+    }
+    return [];
+  };
+
+  // Load a user timbre onto a channel smoothly without cutting held/sustained notes
   const handleSelectTimbreForChannel = async (channelId: string, entry: TimbreFileEntry) => {
-    const target = channels.find((c) => c.id === channelId);
+    const target = channelsRef.current.find((c) => c.id === channelId) || channels.find((c) => c.id === channelId);
     if (!target || !target.power) return;
 
     const categoryMeta = TIMBRE_CATEGORIES.find((c) => c.id === entry.categoryId);
+
+    // Keep sustained / held voices from the previous timbre ringing cleanly (SST)
+    audioEngine.beginPresetTransition();
 
     setChannels((prev) =>
       prev.map((c) =>
@@ -730,6 +981,8 @@ export default function App() {
               engineParams: {
                 ...c.engineParams,
                 sampleFile: entry.fileName,
+                folderId: entry.folderId,
+                timbreId: entry.id,
                 imagePath: categoryMeta?.wallpaper,
               },
             }
@@ -752,8 +1005,36 @@ export default function App() {
     }
   };
 
+  const handleStepChannelTimbre = (channelId: string, direction: -1 | 1) => {
+    const ch = channelsRef.current.find((c) => c.id === channelId);
+    if (!ch || !ch.power || masterMutedRef.current) return;
+
+    const list = getChannelAvailableTimbres(ch, timbreFoldersRef.current);
+    if (list.length === 0) return;
+
+    const curIdx = list.findIndex(
+      (entry) =>
+        (ch.engineParams.timbreId && entry.id === ch.engineParams.timbreId) ||
+        (ch.engineParams.sampleFile && entry.fileName === ch.engineParams.sampleFile)
+    );
+
+    const nextIdx =
+      curIdx === -1
+        ? direction > 0
+          ? 0
+          : list.length - 1
+        : (curIdx + direction + list.length) % list.length;
+
+    const nextEntry = list[nextIdx];
+    if (nextEntry) {
+      void handleSelectTimbreForChannel(channelId, nextEntry);
+    }
+  };
+  stepChannelTimbreRef.current = handleStepChannelTimbre;
+
   const handlePickNativeTimbreForChannel = async (channelId: string, categoryId: TimbreCategoryId) => {
     const chIdx = Math.max(0, Math.min(6, (Number(channelId.replace('ch', '')) || 1) - 1));
+    audioEngine.beginPresetTransition();
     const res = await nativePickTimbreFile(chIdx);
     if (res.cancelled) return;
     if (!res.ok) {
@@ -811,6 +1092,8 @@ export default function App() {
               engineParams: {
                 ...c.engineParams,
                 sampleFile: fileName,
+                folderId: `native-folder-${categoryId}`,
+                timbreId: libId,
                 imagePath: categoryMeta?.wallpaper,
               },
             }
@@ -834,6 +1117,8 @@ export default function App() {
               engineParams: {
                 ...c.engineParams,
                 sampleFile: undefined,
+                folderId: undefined,
+                timbreId: undefined,
                 imagePath: undefined,
               },
             }
@@ -1032,6 +1317,14 @@ export default function App() {
         if (isEdge) setPads((prev) => ({ ...prev, plusFifth: !prev.plusFifth }));
       } else if (controlId === 'pad:plusOctave') {
         if (isEdge) setPads((prev) => ({ ...prev, plusOctave: !prev.plusOctave }));
+      } else if (controlId === 'pad:octaveDown') {
+        if (isEdge) {
+          setPads((prev) => ({ ...prev, octave: Math.max(-3, (prev.octave ?? 0) - 1) }));
+        }
+      } else if (controlId === 'pad:octaveUp') {
+        if (isEdge) {
+          setPads((prev) => ({ ...prev, octave: Math.min(3, (prev.octave ?? 0) + 1) }));
+        }
       } else if (controlId.startsWith('pad:note:')) {
         if (isEdge) {
           const note = controlId.slice('pad:note:'.length);
@@ -1052,6 +1345,13 @@ export default function App() {
       const prop = parts[2];
 
       if (masterMutedRef.current) return;
+
+      if (prop === 'timbrePrev' || prop === 'timbreNext') {
+        if (isEdge) {
+          stepChannelTimbreRef.current?.(chId, prop === 'timbrePrev' ? -1 : 1);
+        }
+        return;
+      }
 
       setChannels((prev) =>
         prev.map((ch) => {
@@ -1638,6 +1938,16 @@ export default function App() {
         {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
       />
 
+      {/* Hidden OS Single Timbre File Picker ("Adicionar timbre") */}
+      <input
+        ref={singleFileInputRef}
+        type="file"
+        multiple
+        accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.wav,.aif,.aiff,.ogg,.flac,.mp3,.m4a"
+        onChange={handleTimbreFilesSelected}
+        className="hidden"
+      />
+
       {/* Top Bar */}
       <Header
         presetName={presetName}
@@ -1665,6 +1975,8 @@ export default function App() {
         }}
         onAddChannel={handleAddChannel}
         canAddChannel={channels.length < 7}
+        theme={appTheme}
+        onChangeTheme={setAppTheme}
       />
 
       {/* Flowchart Signal Lines from Piano Keys Icon to every Channel Card & MASTER */}
@@ -1691,12 +2003,16 @@ export default function App() {
         >
           {channels.map((channel) => {
             const isAudible = !masterMuted && channel.power && !channel.mute && (!anySolo || channel.solo);
+            const availableTimbres = getChannelAvailableTimbres(channel, timbreFolders);
             return (
               <ChannelStrip
                 key={channel.id}
                 channel={channel}
                 isAudible={isAudible}
                 masterMuted={masterMuted}
+                availableTimbres={availableTimbres}
+                onSelectTimbre={(id, entry) => void handleSelectTimbreForChannel(id, entry)}
+                onStepTimbre={handleStepChannelTimbre}
                 onUpdate={handleUpdateChannel}
                 onOpenTimbrePicker={(id) => {
                   if (masterMuted || !channel.power) return;
@@ -1747,7 +2063,7 @@ export default function App() {
 
       {/* Floating MIDI Learn Action Bar (only visible while MIDI Mapping mode is active) */}
       {midiLearnActive && (
-        <div className="fixed top-[74px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#070f1e]/95 border border-amber-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(245,158,11,0.22)] backdrop-blur-xl text-xs select-none">
+        <div data-theme-surface="midi-banner" className="fixed top-[74px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#070f1e]/95 border border-amber-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(245,158,11,0.22)] backdrop-blur-xl text-xs select-none">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
               armedTarget ? 'bg-amber-400 animate-ping' : 'bg-amber-400'
@@ -1827,6 +2143,7 @@ export default function App() {
         onClose={() => setIsTimbreManagerOpen(false)}
         folders={timbreFolders}
         onAddFolder={handleRequestAddFolder}
+        onAddFiles={handleRequestAddFiles}
         onRemoveFolder={handleRemoveFolder}
       />
 
@@ -1843,6 +2160,7 @@ export default function App() {
           }
         }}
         onAddFolder={handleRequestAddFolder}
+        onAddFiles={handleRequestAddFiles}
         onPickNativeFile={
           isNativeJuce()
             ? (catId) => {
@@ -1864,7 +2182,7 @@ export default function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         audioSettings={audioSettings}
-        onUpdateAudioSettings={setAudioSettings}
+        onUpdateAudioSettings={(next) => void handleUpdateAudioSettings(next)}
         performanceSettings={performanceSettings}
         onUpdatePerformanceSettings={setPerformanceSettings}
         onPanic={handlePanic}
@@ -1874,9 +2192,15 @@ export default function App() {
         onUpdateChannel={handleUpdateChannel}
         midiDevices={midiDevices}
         selectedMidiDeviceId={selectedMidiDeviceId}
-        onSelectMidiDevice={setSelectedMidiDeviceId}
+        onSelectMidiDevice={handleSelectMidiDevice}
         midiAccessStatus={midiAccessStatus}
-        onRefreshMidi={() => refreshMidiRef.current?.()}
+        onRefreshMidi={() => {
+          refreshMidiRef.current?.();
+          refreshAudioDevicesRef.current();
+        }}
+        onRefreshAudio={() => refreshAudioDevicesRef.current()}
+        onOpenNativeAudioSettings={() => void nativeOpenAudioSettings()}
+        isNativeApp={isNativeJuce()}
       />
 
       {/* VST3 / AU Host Rack Modal (opened from the MASTER card VST3 button) */}
@@ -1914,6 +2238,7 @@ export default function App() {
       {loadErrorToast && (
         <div
           role="alert"
+          data-theme-surface="error-toast"
           className="fixed bottom-4 right-4 z-[80] max-w-md px-4 py-3 rounded-xl bg-[#1a0b12]/95 border border-red-400/50 text-red-100 text-xs shadow-2xl flex items-start gap-3"
         >
           <span className="leading-relaxed flex-1">{loadErrorToast}</span>

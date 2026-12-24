@@ -34,15 +34,29 @@ struct ChannelConfig
     int octave = 0;
     int transpose = 0;
     bool fxEnabled = true;
-    float reverbWet = 0.0f;
+    int mod1Type = 1;           // 0=rm, 1=trem, 2=apan, 3=awah, 4=wah, 5=pump
+    float mod1Rate = 0.2f;
+    float mod1Amount = 0.0f;
+    int ampModel = 0;           // 0=small, 1=jc, 2=twin, 3=rotary, 4=lp, 5=hp
+    float drive = 0.0f;
+    float ampBass = 0.5f;
+    float ampMid = 0.5f;
+    float ampTreble = 0.5f;
+    float ampMidFreq = 0.5f;
     float delayWet = 0.0f;
     float delayMs = 350.0f;
     float delayFeedback = 0.32f;
     bool delayPingPong = true;
+    float delayFilter = 0.0f;
+    float delayAnalog = 0.0f;
+    int mod2Type = 0;           // 0=chor, 1=flang, 2=phas, 3=vibe, 4=ens, 5=spin
+    float mod2Rate = 0.3f;
+    float chorusWet = 0.0f;
     float compAmount = 0.0f;
     bool compFast = false;
-    float drive = 0.0f;
-    float chorusWet = 0.0f;
+    int reverbType = 4;         // 0=room, 1=booth, 2=spring, 3=stage, 4=hall, 5=cath
+    bool reverbBright = false;
+    float reverbWet = 0.0f;
     float magic1Amount = 0.0f; // Pulse acceleration (0..1)
     float magic2Amount = 0.0f; // Speed / Arpeggio shimmer (0..1)
     bool magic1Sync = false;   // Sync Magic FX 1 pulse rate to global BPM
@@ -223,11 +237,27 @@ private:
         int magic2StepIndex = 0;
         float magic1LpL = 0.0f;
         float magic1LpR = 0.0f;
+        double mod1Phase = 0.0;
+        float mod1Env = 0.0f;
+        juce::dsp::StateVariableTPTFilter<float> mod1WahFilter;
+        juce::dsp::IIR::Filter<float> ampLowL, ampLowR;
+        juce::dsp::IIR::Filter<float> ampMidL, ampMidR;
+        juce::dsp::IIR::Filter<float> ampHighL, ampHighR;
+        bool ampEqActive = false;
+        double rotaryPhase = 0.0;
+        float delayLpL = 0.0f;
+        float delayLpR = 0.0f;
+        double delayWowPhase = 0.0;
+        double mod2Phase = 0.0;
+        std::array<float, 4> phaserL {};
+        std::array<float, 4> phaserR {};
         bool chorusWasActive = false;
         bool reverbWasActive = false;
         bool delayWasActive = false;
         bool magic1WasActive = false;
         bool magic2WasActive = false;
+        bool mod1WasActive = false;
+        bool mod2WasActive = false;
         bool sustainDown = false;
         float expressionGain = 1.0f;
         float modWheel = 0.0f;
@@ -286,6 +316,7 @@ private:
 
     // Continuous Pad state
     std::shared_ptr<const SampleBufferAsset> continuousPadAsset;
+    int continuousPadRootKey = 60;
     bool padEnabled = false;
     int padRootMidi = 60;
     float padVolume = 0.55f;

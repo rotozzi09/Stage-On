@@ -75,7 +75,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
   const chLabel = channel.name;
 
   return (
-    <div className="fixed left-4 right-4 bottom-4 z-40 h-[314px] rounded-2xl bg-[#070f1e]/95 border border-white/[0.14] backdrop-blur-2xl shadow-[0_-12px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none">
+    <div data-theme-surface="effects" className="fixed left-4 right-4 bottom-4 z-40 h-[314px] rounded-2xl bg-[#070f1e]/95 border border-white/[0.14] backdrop-blur-2xl shadow-[0_-12px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none">
       {/* Drawer Header */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 py-2.5 bg-[#091428]/90 border-b border-white/[0.06] shrink-0">
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">

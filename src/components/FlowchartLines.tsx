@@ -50,8 +50,8 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
     if (!originEl) return;
 
     const originRect = originEl.getBoundingClientRect();
-    const ox = originRect.left + originRect.width / 2;
-    const oy = originRect.bottom - 1;
+    const ox = Math.round(originRect.left + originRect.width / 2);
+    const oy = Math.round(originRect.bottom - 1);
 
     const nodes: MeasuredNode[] = [];
     let minTop = Infinity;
@@ -63,8 +63,8 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
       if (rect.top < minTop) minTop = rect.top;
       nodes.push({
         id: ch.id,
-        x: rect.left + rect.width / 2,
-        y: rect.top + 1,
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + 1),
         power: ch.power && masterActive,
         color: CHANNEL_LINE_COLORS[ch.id] || '#22d3ee',
       });
@@ -76,8 +76,8 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
       if (rect.top < minTop) minTop = rect.top;
       nodes.push({
         id: 'master',
-        x: rect.left + rect.width / 2,
-        y: rect.top + 1,
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + 1),
         power: masterActive,
         color: MASTER_LINE_COLOR,
       });
@@ -86,37 +86,71 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
     if (nodes.length === 0 || !Number.isFinite(minTop)) return;
 
     const busY = Math.round(oy + Math.max(8, (minTop - oy) * 0.56));
+    const width = window.innerWidth;
+    const height = window.innerHeight;
 
-    setGeom({
-      width: window.innerWidth,
-      height: window.innerHeight,
-      origin: { x: ox, y: oy },
-      busY,
-      nodes,
+    setGeom((prev) => {
+      if (
+        prev &&
+        prev.width === width &&
+        prev.height === height &&
+        prev.origin.x === ox &&
+        prev.origin.y === oy &&
+        prev.busY === busY &&
+        prev.nodes.length === nodes.length &&
+        prev.nodes.every((p, idx) => {
+          const n = nodes[idx];
+          return (
+            p.id === n.id &&
+            p.x === n.x &&
+            p.y === n.y &&
+            p.power === n.power &&
+            p.color === n.color
+          );
+        })
+      ) {
+        return prev;
+      }
+
+      return {
+        width,
+        height,
+        origin: { x: ox, y: oy },
+        busY,
+        nodes,
+      };
     });
   }, [channels, masterActive]);
 
   useEffect(() => {
-    measure();
-    const rafId = requestAnimationFrame(measure);
-    const timeoutId = window.setTimeout(measure, 80);
+    let rafId = 0;
+    const scheduleMeasure = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        measure();
+      });
+    };
 
-    window.addEventListener('resize', measure);
+    scheduleMeasure();
+    const timeoutId = window.setTimeout(scheduleMeasure, 80);
+
+    window.addEventListener('resize', scheduleMeasure);
     const scroller = containerRef.current;
-    scroller?.addEventListener('scroll', measure, { passive: true });
+    scroller?.addEventListener('scroll', scheduleMeasure, { passive: true });
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(measure);
+      ro = new ResizeObserver(scheduleMeasure);
       ro.observe(document.body);
       if (scroller) ro.observe(scroller);
     }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       clearTimeout(timeoutId);
-      window.removeEventListener('resize', measure);
-      scroller?.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', scheduleMeasure);
+      scroller?.removeEventListener('scroll', scheduleMeasure);
       ro?.disconnect();
     };
   }, [measure, showSidebar, containerRef]);

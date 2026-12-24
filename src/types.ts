@@ -1,5 +1,7 @@
 export type EngineType = 'sample' | 'organ' | 'synth' | 'vst3';
 
+export type AppTheme = 'default' | 'cartoon';
+
 export type TimbreCategoryId =
   | 'pianos'
   | 'eps'
@@ -133,6 +135,8 @@ export interface ChannelState {
   fxChain: FxChainState;
   engineParams: {
     sampleFile?: string;
+    folderId?: string;
+    timbreId?: string;
     sampleSoftRelease?: boolean;
     drawbars?: number[];
     percussion?: boolean;
@@ -163,6 +167,7 @@ export interface ContinuousPadState {
   shimmer: number;
   plusFifth: boolean;
   plusOctave: boolean;
+  octave?: number; // -3..+3 octave shift for base pad pitch
   activeNotes: string[];
   sampleName?: string;
   sampleFileName?: string;

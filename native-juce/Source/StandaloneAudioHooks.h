@@ -10,6 +10,7 @@ struct Callbacks
     juce::AudioDeviceManager* (*getDeviceManager)() = nullptr;
     void (*showAudioSettings)() = nullptr;
     juce::String (*getAudioDeviceStateJson)() = nullptr;
+    juce::String (*setAudioDeviceSettings)(const juce::String& json) = nullptr;
 };
 
 inline Callbacks& getCallbacks()
@@ -41,5 +42,12 @@ inline juce::String getAudioDeviceStateJson()
     if (auto fn = getCallbacks().getAudioDeviceStateJson)
         return fn();
     return "{}";
+}
+
+inline juce::String setAudioDeviceSettings(const juce::String& json)
+{
+    if (auto fn = getCallbacks().setAudioDeviceSettings)
+        return fn(json);
+    return "{\"ok\":false,\"error\":\"Configuracao nativa indisponivel no modo plugin.\"}";
 }
 } // namespace StageOnStandaloneHooks

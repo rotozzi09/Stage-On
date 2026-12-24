@@ -50,6 +50,61 @@ int getIntProp(const juce::var& obj, const char* key, int fallback)
     return fallback;
 }
 
+juce::String getStringProp(const juce::var& obj, const char* key, const juce::String& fallback)
+{
+    if (auto* d = obj.getDynamicObject())
+    {
+        const auto& v = d->getProperty(key);
+        if (v.isString())
+            return v.toString();
+    }
+    return fallback;
+}
+
+int parseMod1Type(const juce::String& s)
+{
+    if (s == "rm")   return 0;
+    if (s == "trem") return 1;
+    if (s == "apan") return 2;
+    if (s == "awah") return 3;
+    if (s == "wah")  return 4;
+    if (s == "pump") return 5;
+    return 1;
+}
+
+int parseAmpModel(const juce::String& s)
+{
+    if (s == "small")  return 0;
+    if (s == "jc")     return 1;
+    if (s == "twin")   return 2;
+    if (s == "rotary") return 3;
+    if (s == "lp")     return 4;
+    if (s == "hp")     return 5;
+    return 0;
+}
+
+int parseMod2Type(const juce::String& s)
+{
+    if (s == "chor")  return 0;
+    if (s == "flang") return 1;
+    if (s == "phas")  return 2;
+    if (s == "vibe")  return 3;
+    if (s == "ens")   return 4;
+    if (s == "spin")  return 5;
+    return 0;
+}
+
+int parseReverbType(const juce::String& s)
+{
+    if (s == "room")   return 0;
+    if (s == "booth")  return 1;
+    if (s == "spring") return 2;
+    if (s == "stage")  return 3;
+    if (s == "hall")   return 4;
+    if (s == "cath")   return 5;
+    return 4;
+}
+
 juce::var summaryToVar(const stageon::LoadSummary& summary,
                        const juce::String& libraryIdOverride = {},
                        const juce::String& fileNameOverride = {},
@@ -186,7 +241,32 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
         .withNativeFunction("stageon_getAudioState",
             [](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {
-                complete(StageOnStandaloneHooks::getAudioDeviceStateJson());
+                if (StageOnStandaloneHooks::isStandaloneAvailable())
+                {
+                    complete(StageOnStandaloneHooks::getAudioDeviceStateJson());
+                    return;
+                }
+                auto* obj = new juce::DynamicObject();
+                obj->setProperty("isStandalone", false);
+                juce::Array<juce::var> midiInputsArr;
+                for (const auto& info : juce::MidiInput::getAvailableDevices())
+                {
+                    auto* mObj = new juce::DynamicObject();
+                    mObj->setProperty("id", info.identifier);
+                    mObj->setProperty("name", info.name);
+                    mObj->setProperty("enabled", true);
+                    midiInputsArr.add(juce::var(mObj));
+                }
+                obj->setProperty("midiInputs", midiInputsArr);
+                complete(juce::JSON::toString(juce::var(obj)));
+            })
+        .withNativeFunction("stageon_setAudioSettings",
+            [](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                const auto json = args.size() >= 1
+                    ? (args[0].isString() ? args[0].toString() : juce::JSON::toString(args[0]))
+                    : juce::String("{}");
+                complete(StageOnStandaloneHooks::setAudioDeviceSettings(json));
             })
         .withNativeFunction("stageon_openAudioSettings",
             [](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
@@ -270,15 +350,29 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     cfg.octave = getIntProp(parsed, "octave", 0);
                     cfg.transpose = getIntProp(parsed, "transpose", 0);
                     cfg.fxEnabled = getBoolProp(parsed, "fxEnabled", true);
-                    cfg.reverbWet = getFloatProp(parsed, "reverbWet", 0.0f);
+                    cfg.mod1Type = parseMod1Type(getStringProp(parsed, "mod1Type", "trem"));
+                    cfg.mod1Rate = getFloatProp(parsed, "mod1Rate", 0.2f);
+                    cfg.mod1Amount = getFloatProp(parsed, "mod1Amount", 0.0f);
+                    cfg.ampModel = parseAmpModel(getStringProp(parsed, "ampModel", "small"));
+                    cfg.drive = getFloatProp(parsed, "drive", 0.0f);
+                    cfg.ampBass = getFloatProp(parsed, "ampBass", 0.5f);
+                    cfg.ampMid = getFloatProp(parsed, "ampMid", 0.5f);
+                    cfg.ampTreble = getFloatProp(parsed, "ampTreble", 0.5f);
+                    cfg.ampMidFreq = getFloatProp(parsed, "ampMidFreq", 0.5f);
                     cfg.delayWet = getFloatProp(parsed, "delayWet", 0.0f);
                     cfg.delayMs = getFloatProp(parsed, "delayMs", 350.0f);
                     cfg.delayFeedback = getFloatProp(parsed, "delayFeedback", 0.32f);
                     cfg.delayPingPong = getBoolProp(parsed, "delayPingPong", true);
+                    cfg.delayFilter = getFloatProp(parsed, "delayFilter", 0.0f);
+                    cfg.delayAnalog = getFloatProp(parsed, "delayAnalog", 0.0f);
+                    cfg.mod2Type = parseMod2Type(getStringProp(parsed, "mod2Type", "chor"));
+                    cfg.mod2Rate = getFloatProp(parsed, "mod2Rate", 0.3f);
+                    cfg.chorusWet = getFloatProp(parsed, "chorusWet", 0.0f);
                     cfg.compAmount = getFloatProp(parsed, "compAmount", 0.0f);
                     cfg.compFast = getBoolProp(parsed, "compFast", false);
-                    cfg.drive = getFloatProp(parsed, "drive", 0.0f);
-                    cfg.chorusWet = getFloatProp(parsed, "chorusWet", 0.0f);
+                    cfg.reverbType = parseReverbType(getStringProp(parsed, "reverbType", "hall"));
+                    cfg.reverbBright = getBoolProp(parsed, "reverbBright", false);
+                    cfg.reverbWet = getFloatProp(parsed, "reverbWet", 0.0f);
                     cfg.magic1Amount = getFloatProp(parsed, "magic1Amount", 0.0f);
                     cfg.magic2Amount = getFloatProp(parsed, "magic2Amount", 0.0f);
                     cfg.magic1Sync = getBoolProp(parsed, "magic1Sync", false);

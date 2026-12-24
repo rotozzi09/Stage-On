@@ -289,6 +289,7 @@ void SampleEngine::processJob(const LoadJob& job)
         const juce::SpinLock::ScopedLockType lock(stateLock);
         oldInst = std::move(channelInstruments[static_cast<size_t>(job.index)]);
         channelInstruments[static_cast<size_t>(job.index)] = res.ok() ? res.instrument : nullptr;
+        presetGeneration.fetch_add(1, std::memory_order_relaxed);
     }
     else if (job.target == JobTarget::Drum && job.index >= 0 && job.index < kNumDrumPads)
     {
@@ -298,9 +299,34 @@ void SampleEngine::processJob(const LoadJob& job)
     }
     else if (job.target == JobTarget::Pad)
     {
+        std::shared_ptr<const SampleBufferAsset> chosenAsset;
+        int chosenRoot = 60;
+        if (res.ok() && res.instrument && !res.instrument->zones.empty())
+        {
+            const InstrumentZone* best = &res.instrument->zones[0];
+            int bestScore = -100000;
+            for (const auto& z : res.instrument->zones)
+            {
+                if (!z.asset || z.asset->buffer.getNumSamples() < 64)
+                    continue;
+                int score = -std::abs(z.rootKey - 60) * 10;
+                if (z.loopEnabled && z.loopEnd > z.loopStart + 32)
+                    score += 200;
+                score += std::min(150, z.asset->buffer.getNumSamples() / 1024);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = &z;
+                }
+            }
+            chosenAsset = best->asset;
+            chosenRoot = std::clamp(best->rootKey, 12, 108);
+        }
+
         const juce::SpinLock::ScopedLockType lock(stateLock);
         oldAsset = std::move(continuousPadAsset);
-        continuousPadAsset = res.ok() ? res.instrument->zones[0].asset : nullptr;
+        continuousPadAsset = std::move(chosenAsset);
+        continuousPadRootKey = chosenRoot;
         rebuildPadVoicesLocked();
     }
 
@@ -394,11 +420,29 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
     stereoSpec.maximumBlockSize = static_cast<juce::uint32>(currentBlockSize);
     stereoSpec.numChannels = 2;
 
+    juce::dsp::ProcessSpec monoSpec;
+    monoSpec.sampleRate = currentSampleRate;
+    monoSpec.maximumBlockSize = static_cast<juce::uint32>(currentBlockSize);
+    monoSpec.numChannels = 1;
+
     for (int i = 0; i < kNumChannels; ++i)
     {
         auto& bus = channelBuses[static_cast<size_t>(i)];
         bus.filter.prepare(stereoSpec);
         bus.filter.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
+
+        bus.mod1WahFilter.prepare(stereoSpec);
+        bus.mod1WahFilter.setType(juce::dsp::StateVariableTPTFilterType::bandpass);
+        bus.mod1WahFilter.setResonance(2.8f);
+
+        bus.ampLowL.prepare(monoSpec);
+        bus.ampLowR.prepare(monoSpec);
+        bus.ampMidL.prepare(monoSpec);
+        bus.ampMidR.prepare(monoSpec);
+        bus.ampHighL.prepare(monoSpec);
+        bus.ampHighR.prepare(monoSpec);
+        bus.ampEqActive = false;
+        bus.rotaryPhase = 0.0;
 
         bus.compressor.prepare(stereoSpec);
         bus.chorus.prepare(stereoSpec);
@@ -421,11 +465,21 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
         bus.magic2StepIndex = 0;
         bus.magic1LpL = 0.0f;
         bus.magic1LpR = 0.0f;
+        bus.mod1Phase = 0.0;
+        bus.mod1Env = 0.0f;
+        bus.delayLpL = 0.0f;
+        bus.delayLpR = 0.0f;
+        bus.delayWowPhase = 0.0;
+        bus.mod2Phase = 0.0;
+        bus.phaserL.fill(0.0f);
+        bus.phaserR.fill(0.0f);
         bus.chorusWasActive = false;
         bus.reverbWasActive = false;
         bus.delayWasActive = false;
         bus.magic1WasActive = false;
         bus.magic2WasActive = false;
+        bus.mod1WasActive = false;
+        bus.mod2WasActive = false;
         applyChannelDspParams(i);
     }
 
@@ -439,10 +493,6 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
     fxBusScratch.setSize(2, currentBlockSize, false, true, true);
     pluginHost.prepare(currentSampleRate, currentBlockSize);
 
-    juce::dsp::ProcessSpec monoSpec;
-    monoSpec.sampleRate = currentSampleRate;
-    monoSpec.maximumBlockSize = static_cast<juce::uint32>(currentBlockSize);
-    monoSpec.numChannels = 1;
     masterLowL.prepare(monoSpec);
     masterLowR.prepare(monoSpec);
     masterMidL.prepare(monoSpec);
@@ -462,6 +512,13 @@ void SampleEngine::release()
     for (auto& bus : channelBuses)
     {
         bus.filter.reset();
+        bus.mod1WahFilter.reset();
+        bus.ampLowL.reset();
+        bus.ampLowR.reset();
+        bus.ampMidL.reset();
+        bus.ampMidR.reset();
+        bus.ampHighL.reset();
+        bus.ampHighR.reset();
         bus.compressor.reset();
         bus.chorus.reset();
         bus.reverb.reset();
@@ -473,6 +530,15 @@ void SampleEngine::release()
         bus.magic2StepPhase = 0.0;
         bus.magic2GrainPhase = 0.0;
         bus.magic2StepIndex = 0;
+        bus.mod1Phase = 0.0;
+        bus.mod1Env = 0.0f;
+        bus.rotaryPhase = 0.0;
+        bus.delayLpL = 0.0f;
+        bus.delayLpR = 0.0f;
+        bus.delayWowPhase = 0.0;
+        bus.mod2Phase = 0.0;
+        bus.phaserL.fill(0.0f);
+        bus.phaserR.fill(0.0f);
         bus.magic1LpL = 0.0f;
         bus.magic1LpR = 0.0f;
         bus.chorusWasActive = false;
@@ -480,6 +546,8 @@ void SampleEngine::release()
         bus.delayWasActive = false;
         bus.magic1WasActive = false;
         bus.magic2WasActive = false;
+        bus.mod1WasActive = false;
+        bus.mod2WasActive = false;
         bus.sustainDown = false;
         bus.expressionGain = 1.0f;
         bus.modWheel = 0.0f;
@@ -552,6 +620,7 @@ void SampleEngine::clearContinuousPadAudio()
     {
         const juce::SpinLock::ScopedLockType lock(stateLock);
         oldAsset = std::move(continuousPadAsset);
+        continuousPadRootKey = 60;
         for (auto& pv : padVoices)
             pv.active = false;
     }
@@ -577,7 +646,7 @@ void SampleEngine::rebuildPadVoicesLocked()
         auto& pv = padVoices[i];
         pv.active = true;
         pv.position = 0.0;
-        const int targetMidi = std::clamp(padRootMidi + offsets[i] - 60, -36, 36);
+        const int targetMidi = std::clamp(padRootMidi + offsets[i] - continuousPadRootKey, -48, 48);
         pv.increment = std::pow(2.0, static_cast<double>(targetMidi) / 12.0) * srRatio;
         pv.gain = gains[i];
     }
@@ -593,7 +662,7 @@ void SampleEngine::setContinuousPadState(bool enabled,
     const juce::SpinLock::ScopedLockType lock(stateLock);
     const bool rootChanged = (padRootMidi != rootMidiNote || padToneMode != toneMode);
     padEnabled = enabled;
-    padRootMidi = std::clamp(rootMidiNote, 24, 96);
+    padRootMidi = std::clamp(rootMidiNote, 12, 108);
     padVolume = std::clamp(volume01, 0.0f, 1.0f);
     padCutoffHz = std::clamp(cutoffHz, 200.0f, 16000.0f);
     padShimmer = std::clamp(shimmer01, 0.0f, 1.0f);
@@ -633,23 +702,156 @@ void SampleEngine::applyChannelDspParams(int ch)
     bus.compressor.setAttack(cfg.compFast ? 2.5f : 18.0f);
     bus.compressor.setRelease(140.0f);
 
+    // 01. MOD 1 reset when turned off
+    const float mod1Amt = cfg.fxEnabled ? std::clamp(cfg.mod1Amount, 0.0f, 1.0f) : 0.0f;
+    const bool mod1Active = mod1Amt > 0.001f;
+    if (bus.mod1WasActive && !mod1Active)
+    {
+        bus.mod1Phase = 0.0;
+        bus.mod1Env = 0.0f;
+        bus.mod1WahFilter.reset();
+    }
+    bus.mod1WasActive = mod1Active;
+
+    // 02. AMP / EQ 3-band tone stack + model voicing (0 CPU when flat & inactive)
+    const float sr = static_cast<float>(currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
+    float bassDb = cfg.fxEnabled ? (std::clamp(cfg.ampBass, 0.0f, 1.0f) - 0.5f) * 20.0f : 0.0f;
+    float midDb  = cfg.fxEnabled ? (std::clamp(cfg.ampMid, 0.0f, 1.0f) - 0.5f) * 20.0f : 0.0f;
+    float trebDb = cfg.fxEnabled ? (std::clamp(cfg.ampTreble, 0.0f, 1.0f) - 0.5f) * 20.0f : 0.0f;
+    const float midFreq = 300.0f + std::clamp(cfg.ampMidFreq, 0.0f, 1.0f) * 3200.0f;
+    float lowFreq = 180.0f;
+    float highFreq = 4200.0f;
+
+    if (cfg.fxEnabled)
+    {
+        switch (cfg.ampModel)
+        {
+            case 1: // jc: crisp bright clean
+                trebDb += 3.0f;
+                midDb -= 1.0f;
+                break;
+            case 2: // twin: warm scooped punch
+                bassDb += 2.5f;
+                midDb -= 2.5f;
+                trebDb += 2.0f;
+                break;
+            case 4: // lp: warm dark tilt
+                highFreq = 2600.0f;
+                trebDb -= 6.5f;
+                break;
+            case 5: // hp: tight low cut
+                lowFreq = 240.0f;
+                bassDb -= 8.0f;
+                break;
+            default:
+                break;
+        }
+    }
+
+    const bool eqNeeded = cfg.fxEnabled && (std::abs(bassDb) > 0.1f || std::abs(midDb) > 0.1f || std::abs(trebDb) > 0.1f);
+    bus.ampEqActive = eqNeeded;
+    if (eqNeeded)
+    {
+        auto lc = juce::dsp::IIR::Coefficients<float>::makeLowShelf(sr, lowFreq, 0.707f, juce::Decibels::decibelsToGain(std::clamp(bassDb, -15.0f, 15.0f)));
+        auto mc = juce::dsp::IIR::Coefficients<float>::makePeakFilter(sr, midFreq, 0.9f, juce::Decibels::decibelsToGain(std::clamp(midDb, -15.0f, 15.0f)));
+        auto hc = juce::dsp::IIR::Coefficients<float>::makeHighShelf(sr, highFreq, 0.707f, juce::Decibels::decibelsToGain(std::clamp(trebDb, -15.0f, 15.0f)));
+        bus.ampLowL.coefficients = lc;
+        bus.ampLowR.coefficients = lc;
+        bus.ampMidL.coefficients = mc;
+        bus.ampMidR.coefficients = mc;
+        bus.ampHighL.coefficients = hc;
+        bus.ampHighR.coefficients = hc;
+    }
+
+    // 04. MOD 2 (chor / flang / vibe / ens use JUCE Chorus tuned per mode; phas & spin run custom zero-alloc DSP)
     const float chorusWet = cfg.fxEnabled ? std::clamp(cfg.chorusWet, 0.0f, 1.0f) : 0.0f;
-    const bool chorusActive = chorusWet > 0.001f;
-    bus.chorus.setRate(1.2f);
-    bus.chorus.setDepth(0.25f);
-    bus.chorus.setMix(chorusWet);
+    const float m2Rate = std::clamp(cfg.mod2Rate, 0.0f, 1.0f);
+    const bool usesJuceChorus = (cfg.mod2Type == 0 || cfg.mod2Type == 1 || cfg.mod2Type == 3 || cfg.mod2Type == 4);
+    const bool chorusActive = chorusWet > 0.001f && usesJuceChorus;
+
+    if (cfg.mod2Type == 1) // flang
+    {
+        bus.chorus.setRate(0.15f + m2Rate * 2.2f);
+        bus.chorus.setDepth(0.45f * chorusWet + 0.15f);
+        bus.chorus.setCentreDelay(2.2f);
+        bus.chorus.setFeedback(0.55f);
+    }
+    else if (cfg.mod2Type == 3) // vibe
+    {
+        bus.chorus.setRate(1.2f + m2Rate * 5.8f);
+        bus.chorus.setDepth(0.65f * chorusWet + 0.1f);
+        bus.chorus.setCentreDelay(4.5f);
+        bus.chorus.setFeedback(0.0f);
+    }
+    else if (cfg.mod2Type == 4) // ens
+    {
+        bus.chorus.setRate(0.6f + m2Rate * 2.4f);
+        bus.chorus.setDepth(0.52f);
+        bus.chorus.setCentreDelay(11.0f);
+        bus.chorus.setFeedback(0.22f);
+    }
+    else // chor (default)
+    {
+        bus.chorus.setRate(0.3f + m2Rate * 3.2f);
+        bus.chorus.setDepth(0.28f);
+        bus.chorus.setCentreDelay(7.0f);
+        bus.chorus.setFeedback(0.08f);
+    }
+    bus.chorus.setMix(chorusActive ? chorusWet : 0.0f);
     if (bus.chorusWasActive && !chorusActive)
         bus.chorus.reset();
     bus.chorusWasActive = chorusActive;
 
+    const bool mod2Active = chorusWet > 0.001f;
+    if (bus.mod2WasActive && !mod2Active)
+    {
+        bus.mod2Phase = 0.0;
+        bus.phaserL.fill(0.0f);
+        bus.phaserR.fill(0.0f);
+    }
+    bus.mod2WasActive = mod2Active;
+
+    // 06. REVERB presets per type + Bright damping switch
     const float revWet = cfg.fxEnabled ? std::clamp(cfg.reverbWet, 0.0f, 1.0f) : 0.0f;
     const bool revActive = revWet > 0.001f;
     juce::Reverb::Parameters revParams;
-    revParams.roomSize = 0.45f + revWet * 0.30f;
-    revParams.damping = 0.55f;
-    revParams.wetLevel = (revWet * revWet) * 0.38f;
-    revParams.dryLevel = 1.0f - revWet * 0.25f;
-    revParams.width = 0.90f;
+    switch (cfg.reverbType)
+    {
+        case 0: // room
+            revParams.roomSize = 0.36f + revWet * 0.14f;
+            revParams.damping = 0.58f;
+            revParams.width = 0.78f;
+            break;
+        case 1: // booth
+            revParams.roomSize = 0.22f + revWet * 0.10f;
+            revParams.damping = 0.74f;
+            revParams.width = 0.65f;
+            break;
+        case 2: // spring
+            revParams.roomSize = 0.44f + revWet * 0.18f;
+            revParams.damping = 0.42f;
+            revParams.width = 0.55f;
+            break;
+        case 3: // stage
+            revParams.roomSize = 0.58f + revWet * 0.16f;
+            revParams.damping = 0.50f;
+            revParams.width = 0.92f;
+            break;
+        case 5: // cath
+            revParams.roomSize = 0.88f + revWet * 0.10f;
+            revParams.damping = 0.30f;
+            revParams.width = 1.0f;
+            break;
+        default: // 4 = hall
+            revParams.roomSize = 0.70f + revWet * 0.18f;
+            revParams.damping = 0.44f;
+            revParams.width = 0.96f;
+            break;
+    }
+    if (cfg.reverbBright)
+        revParams.damping *= 0.50f;
+    revParams.wetLevel = (revWet * revWet) * (cfg.reverbType == 5 ? 0.52f : 0.40f);
+    revParams.dryLevel = 1.0f - revWet * 0.24f;
     bus.reverb.setParameters(revParams);
     if (bus.reverbWasActive && !revActive)
         bus.reverb.reset();
@@ -665,6 +867,9 @@ void SampleEngine::applyChannelDspParams(int ch)
     {
         bus.delayL.reset();
         bus.delayR.reset();
+        bus.delayLpL = 0.0f;
+        bus.delayLpR = 0.0f;
+        bus.delayWowPhase = 0.0;
     }
     bus.delayWasActive = delayActive;
 
@@ -1297,15 +1502,112 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         const float gainL = chGain * std::cos(panAngle) * 1.414f;
         const float gainR = chGain * std::sin(panAngle) * 1.414f;
 
+        const float mod1Amt = cfg.fxEnabled ? std::clamp(cfg.mod1Amount, 0.0f, 1.0f) : 0.0f;
+        const float mod1RateNorm = std::clamp(cfg.mod1Rate, 0.0f, 1.0f);
+        const float mod2Amt = cfg.fxEnabled ? std::clamp(cfg.chorusWet, 0.0f, 1.0f) : 0.0f;
+        const float mod2RateNorm = std::clamp(cfg.mod2Rate, 0.0f, 1.0f);
+        const bool isRotaryAmp = cfg.fxEnabled && cfg.ampModel == 3;
+        const float twoPi = juce::MathConstants<float>::twoPi;
+
+        const double mod1Hz = (cfg.mod1Type == 0)
+            ? (20.0 + static_cast<double>(mod1RateNorm) * 380.0)
+            : (0.4 + static_cast<double>(mod1RateNorm) * 8.6);
+        const double mod1Inc = mod1Hz / currentSampleRate;
+        const double rotaryInc = 3.2 / currentSampleRate;
+
         for (int s = 0; s < n; ++s)
         {
             float l = bus.filter.processSample(0, chL[s]);
             float r = bus.filter.processSample(1, chR[s]);
 
+            // 01. MOD 1 (rm / trem / apan / awah / wah / pump)
+            if (mod1Amt > 0.001f)
+            {
+                const float ph = static_cast<float>(bus.mod1Phase);
+                const float lfoSin = std::sin(ph * twoPi);
+                const float lfoUni = 0.5f + 0.5f * lfoSin;
+
+                switch (cfg.mod1Type)
+                {
+                    case 0: // rm
+                    {
+                        const float carrier = lfoSin;
+                        l = l * (1.0f - mod1Amt) + (l * carrier) * mod1Amt;
+                        r = r * (1.0f - mod1Amt) + (r * carrier) * mod1Amt;
+                        break;
+                    }
+                    case 2: // apan
+                    {
+                        const float gL = 1.0f - mod1Amt * (0.5f - 0.5f * lfoSin);
+                        const float gR = 1.0f - mod1Amt * (0.5f + 0.5f * lfoSin);
+                        l *= gL;
+                        r *= gR;
+                        break;
+                    }
+                    case 3: // awah (envelope follower)
+                    {
+                        const float peak = std::max(std::abs(l), std::abs(r));
+                        bus.mod1Env = peak > bus.mod1Env ? peak : bus.mod1Env * 0.996f + peak * 0.004f;
+                        const float fc = 280.0f + std::clamp(bus.mod1Env * 4.5f * (0.6f + mod1RateNorm), 0.0f, 1.0f) * 3200.0f;
+                        bus.mod1WahFilter.setCutoffFrequency(fc);
+                        const float wl = bus.mod1WahFilter.processSample(0, l);
+                        const float wr = bus.mod1WahFilter.processSample(1, r);
+                        l = l * (1.0f - mod1Amt) + wl * mod1Amt * 1.6f;
+                        r = r * (1.0f - mod1Amt) + wr * mod1Amt * 1.6f;
+                        break;
+                    }
+                    case 4: // wah (LFO swept)
+                    {
+                        const float fc = 320.0f + lfoUni * 2800.0f;
+                        bus.mod1WahFilter.setCutoffFrequency(fc);
+                        const float wl = bus.mod1WahFilter.processSample(0, l);
+                        const float wr = bus.mod1WahFilter.processSample(1, r);
+                        l = l * (1.0f - mod1Amt) + wl * mod1Amt * 1.55f;
+                        r = r * (1.0f - mod1Amt) + wr * mod1Amt * 1.55f;
+                        break;
+                    }
+                    case 5: // pump
+                    {
+                        const float duck = 1.0f - mod1Amt * 0.85f * std::pow(1.0f - ph, 2.0f);
+                        l *= duck;
+                        r *= duck;
+                        break;
+                    }
+                    default: // 1 = trem
+                    {
+                        const float g = 1.0f - mod1Amt * 0.85f * (1.0f - lfoUni);
+                        l *= g;
+                        r *= g;
+                        break;
+                    }
+                }
+
+                bus.mod1Phase += mod1Inc;
+                if (bus.mod1Phase >= 1.0)
+                    bus.mod1Phase -= 1.0;
+            }
+
+            // 02. AMP / EQ drive, tone stack & optional rotary voicing
             if (driveK > 1.05f)
             {
                 l = std::tanh(driveK * l) / driveNorm;
                 r = std::tanh(driveK * r) / driveNorm;
+            }
+
+            if (bus.ampEqActive)
+            {
+                l = bus.ampHighL.processSample(bus.ampMidL.processSample(bus.ampLowL.processSample(l)));
+                r = bus.ampHighR.processSample(bus.ampMidR.processSample(bus.ampLowR.processSample(r)));
+            }
+
+            if (isRotaryAmp)
+            {
+                const float rot = std::sin(static_cast<float>(bus.rotaryPhase) * twoPi);
+                l *= 0.82f + 0.18f * rot;
+                r *= 0.82f - 0.18f * rot;
+                bus.rotaryPhase += rotaryInc;
+                if (bus.rotaryPhase >= 1.0)
+                    bus.rotaryPhase -= 1.0;
             }
 
             if (cfg.fxEnabled && cfg.compAmount > 0.01f)
@@ -1318,11 +1620,56 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             chR[s] = r;
         }
 
-        if (cfg.fxEnabled && cfg.chorusWet > 0.001f)
+        // 04. MOD 2: chor/flang/vibe/ens (JUCE Chorus) or phas/spin (zero-allocation custom DSP)
+        if (mod2Amt > 0.001f)
         {
-            juce::dsp::AudioBlock<float> chBlock(bus.scratch.getArrayOfWritePointers(), 2, static_cast<size_t>(n));
-            juce::dsp::ProcessContextReplacing<float> chCtx(chBlock);
-            bus.chorus.process(chCtx);
+            if (cfg.mod2Type == 2) // 4-stage stereo Phaser
+            {
+                const double phInc = (0.25 + static_cast<double>(mod2RateNorm) * 4.2) / currentSampleRate;
+                for (int s = 0; s < n; ++s)
+                {
+                    const float lfo = 0.5f + 0.5f * std::sin(static_cast<float>(bus.mod2Phase) * twoPi);
+                    const float c = -0.35f - lfo * 0.52f;
+                    float pl = chL[s];
+                    float pr = chR[s];
+                    for (int st = 0; st < 4; ++st)
+                    {
+                        const float yl = c * pl + bus.phaserL[static_cast<size_t>(st)];
+                        bus.phaserL[static_cast<size_t>(st)] = pl - c * yl;
+                        pl = yl;
+
+                        const float yr = c * pr + bus.phaserR[static_cast<size_t>(st)];
+                        bus.phaserR[static_cast<size_t>(st)] = pr - c * yr;
+                        pr = yr;
+                    }
+                    chL[s] = chL[s] * (1.0f - mod2Amt * 0.5f) + pl * (mod2Amt * 0.55f);
+                    chR[s] = chR[s] * (1.0f - mod2Amt * 0.5f) + pr * (mod2Amt * 0.55f);
+                    bus.mod2Phase += phInc;
+                    if (bus.mod2Phase >= 1.0)
+                        bus.mod2Phase -= 1.0;
+                }
+            }
+            else if (cfg.mod2Type == 5) // Spin (rotary speaker modulation)
+            {
+                const double spInc = (0.8 + static_cast<double>(mod2RateNorm) * 6.8) / currentSampleRate;
+                for (int s = 0; s < n; ++s)
+                {
+                    const float rot = std::sin(static_cast<float>(bus.mod2Phase) * twoPi);
+                    const float gL = 1.0f - mod2Amt * (0.45f - 0.45f * rot);
+                    const float gR = 1.0f - mod2Amt * (0.45f + 0.45f * rot);
+                    chL[s] *= gL;
+                    chR[s] *= gR;
+                    bus.mod2Phase += spInc;
+                    if (bus.mod2Phase >= 1.0)
+                        bus.mod2Phase -= 1.0;
+                }
+            }
+            else
+            {
+                juce::dsp::AudioBlock<float> chBlock(bus.scratch.getArrayOfWritePointers(), 2, static_cast<size_t>(n));
+                juce::dsp::ProcessContextReplacing<float> chCtx(chBlock);
+                bus.chorus.process(chCtx);
+            }
         }
 
         // Magic FX 1: Rhythmic Pulse Acceleration (swell -> gated pulse + subtle stereo pan & warmth)
@@ -1342,7 +1689,6 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             const double phaseInc = pulseHz / currentSampleRate;
             const float depth = 0.25f + magic1Amt * 0.72f;
             const float shapeExp = 1.0f + magic1Amt * 2.2f;
-            const float twoPi = juce::MathConstants<float>::twoPi;
 
             for (int s = 0; s < n; ++s)
             {
@@ -1456,14 +1802,49 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
 
         if (delayWet > 0.001f)
         {
+            const float filtAmt = std::clamp(cfg.delayFilter, 0.0f, 1.0f);
+            const float lpAlpha = 0.95f - filtAmt * 0.80f; // 0 = bright open, 1 = warm dark tape
+            const float analogAmt = std::clamp(cfg.delayAnalog, 0.0f, 1.0f);
+            const float baseDelaySamples = static_cast<float>(
+                std::clamp(cfg.delayMs / 1000.0, 0.02, 1.9) * currentSampleRate);
+            const double wowInc = 0.85 / currentSampleRate;
+
             for (int s = 0; s < n; ++s)
             {
                 const float l = chL[s];
                 const float r = chR[s];
-                const float dl = bus.delayL.popSample(0);
-                const float dr = bus.delayR.popSample(1);
-                bus.delayL.pushSample(0, l + (cfg.delayPingPong ? dr : dl) * fb);
-                bus.delayR.pushSample(1, r + (cfg.delayPingPong ? dl : dr) * fb);
+
+                if (analogAmt > 0.01f)
+                {
+                    const float mod = std::sin(static_cast<float>(bus.delayWowPhase) * twoPi) * analogAmt * 18.0f;
+                    bus.delayL.setDelay(std::clamp(baseDelaySamples + mod, 64.0f, 189000.0f));
+                    bus.delayR.setDelay(std::clamp((cfg.delayPingPong ? baseDelaySamples * 1.25f : baseDelaySamples) - mod, 64.0f, 189000.0f));
+                    bus.delayWowPhase += wowInc;
+                    if (bus.delayWowPhase >= 1.0)
+                        bus.delayWowPhase -= 1.0;
+                }
+
+                float dl = bus.delayL.popSample(0);
+                float dr = bus.delayR.popSample(1);
+
+                // Darkening lowpass filter inside feedback/wet path
+                bus.delayLpL += (dl - bus.delayLpL) * lpAlpha;
+                bus.delayLpR += (dr - bus.delayLpR) * lpAlpha;
+                dl = bus.delayLpL;
+                dr = bus.delayLpR;
+
+                float fbL = l + (cfg.delayPingPong ? dr : dl) * fb;
+                float fbR = r + (cfg.delayPingPong ? dl : dr) * fb;
+                if (analogAmt > 0.01f)
+                {
+                    const float sat = 1.0f + analogAmt * 1.6f;
+                    const float satN = std::tanh(sat);
+                    fbL = std::tanh(fbL * sat) / satN;
+                    fbR = std::tanh(fbR * sat) / satN;
+                }
+
+                bus.delayL.pushSample(0, fbL);
+                bus.delayR.pushSample(1, fbR);
                 chL[s] = l + dl * delayWet;
                 chR[s] = r + dr * delayWet;
             }

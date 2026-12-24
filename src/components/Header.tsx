@@ -8,9 +8,10 @@ import {
   Waves,
   Plus,
   Check,
+  Palette,
 } from 'lucide-react';
 import { FluidLogoMark, LoopSyncIcon, FxFocusIcon, MidiMapIcon } from './Icons';
-import { PresetSlot } from '../types';
+import { AppTheme, PresetSlot } from '../types';
 import { MidiMappable } from '../MidiLearnContext';
 
 interface HeaderProps {
@@ -36,6 +37,8 @@ interface HeaderProps {
   onToggleFxDrawer: () => void;
   onAddChannel: () => void;
   canAddChannel: boolean;
+  theme: AppTheme;
+  onChangeTheme: (theme: AppTheme) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -61,6 +64,8 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleFxDrawer,
   onAddChannel,
   canAddChannel,
+  theme,
+  onChangeTheme,
 }) => {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
@@ -303,6 +308,49 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
                 {showKeyboard && <Check className="w-3.5 h-3.5 text-cyan-400" />}
               </button>
+
+              <div className="my-1.5 border-t border-white/[0.08]" />
+
+              <div className="px-4 py-1.5" data-theme-menu-section="true">
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400 mb-1.5">
+                  <Palette className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Tema</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-theme-option="default"
+                    onClick={() => {
+                      onChangeTheme('default');
+                      setOverflowOpen(false);
+                    }}
+                    className={`flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border transition-all cursor-pointer ${
+                      theme === 'default'
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50'
+                        : 'bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 border-white/[0.08]'
+                    }`}
+                  >
+                    <span>Padrão</span>
+                    {theme === 'default' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                  <button
+                    type="button"
+                    data-theme-option="cartoon"
+                    onClick={() => {
+                      onChangeTheme('cartoon');
+                      setOverflowOpen(false);
+                    }}
+                    className={`flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border transition-all cursor-pointer ${
+                      theme === 'cartoon'
+                        ? 'bg-amber-400/25 text-amber-200 border-amber-400/60'
+                        : 'bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 border-white/[0.08]'
+                    }`}
+                  >
+                    <span>Cartoon</span>
+                    {theme === 'cartoon' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                </div>
+              </div>
 
               {canAddChannel && (
                 <>

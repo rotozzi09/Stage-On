@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FolderPlus, Music, Trash2, X } from 'lucide-react';
+import { FilePlus, FolderPlus, Music, Trash2, X } from 'lucide-react';
 import {
   TIMBRE_CATEGORIES,
   TimbreCategoryId,
@@ -15,6 +15,7 @@ interface TimbrePickerModalProps {
   folders: TimbreFolder[];
   onSelectTimbre: (entry: TimbreFileEntry) => void;
   onAddFolder: (categoryId: TimbreCategoryId) => void;
+  onAddFiles?: (categoryId: TimbreCategoryId) => void;
   onPickNativeFile?: (categoryId: TimbreCategoryId) => void;
   onClearChannel: () => void;
 }
@@ -27,6 +28,7 @@ export const TimbrePickerModal: React.FC<TimbrePickerModalProps> = ({
   folders,
   onSelectTimbre,
   onAddFolder,
+  onAddFiles,
   onPickNativeFile,
   onClearChannel,
 }) => {
@@ -50,7 +52,7 @@ export const TimbrePickerModal: React.FC<TimbrePickerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#070f1e]/95 border border-white/[0.12] rounded-2xl w-full max-w-3xl h-[75vh] overflow-hidden shadow-2xl flex flex-col">
+      <div data-theme-surface="timbre-picker" className="bg-[#070f1e]/95 border border-white/[0.12] rounded-2xl w-full max-w-3xl h-[75vh] overflow-hidden shadow-2xl flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-[#091428]/90 border-b border-white/[0.08] shrink-0">
           <div className="min-w-0">
@@ -121,15 +123,24 @@ export const TimbrePickerModal: React.FC<TimbrePickerModalProps> = ({
                       onPickNativeFile(activeCat);
                       onClose();
                     }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 text-xs font-medium transition-colors"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 text-xs font-medium transition-colors cursor-pointer"
                   >
                     <Music className="w-3.5 h-3.5" />
                     <span>Abrir arquivo nativo</span>
                   </button>
                 )}
+                {onAddFiles && (
+                  <button
+                    onClick={() => onAddFiles(activeCat)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    <FilePlus className="w-3.5 h-3.5" />
+                    <span>Adicionar timbre</span>
+                  </button>
+                )}
                 <button
                   onClick={() => onAddFolder(activeCat)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 text-xs font-medium transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 text-xs font-medium transition-colors cursor-pointer"
                 >
                   <FolderPlus className="w-3.5 h-3.5" />
                   <span>Adicionar pasta</span>
@@ -144,13 +155,24 @@ export const TimbrePickerModal: React.FC<TimbrePickerModalProps> = ({
                   <div className="text-xs text-slate-400">
                     Nenhum timbre carregado em <strong className="text-slate-200">{activeCategoryMeta.label}</strong>.
                   </div>
-                  <button
-                    onClick={() => onAddFolder(activeCat)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-medium transition-colors"
-                  >
-                    <FolderPlus className="w-4 h-4" />
-                    <span>Selecionar pasta de timbres</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {onAddFiles && (
+                      <button
+                        onClick={() => onAddFiles(activeCat)}
+                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        <FilePlus className="w-4 h-4" />
+                        <span>Adicionar timbre</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => onAddFolder(activeCat)}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      <FolderPlus className="w-4 h-4" />
+                      <span>Adicionar pasta</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 categoryFiles.map(({ file, folderName }) => (

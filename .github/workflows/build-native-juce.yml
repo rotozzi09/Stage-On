@@ -20,8 +20,16 @@ on:
 
 jobs:
   build-macos:
-    name: macOS Universal (Standalone + AU + VST3 DMG)
+    name: macOS ${{ matrix.label }} (.app + VST3)
     runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            label: Intel
+          - arch: arm64
+            label: ARM64
 
     steps:
       - name: Checkout repository
@@ -55,43 +63,51 @@ jobs:
                       zf.write(full_path, rel_path)
           print('Created', out_zip, 'size=', os.path.getsize(out_zip))"
 
-      - name: Configure CMake (Xcode Universal Binary)
+      - name: Configure CMake (Xcode ${{ matrix.arch }})
         run: |
           xattr -rc native-juce dist || true
           cmake -S native-juce -B build-mac -G Xcode \
-            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="12.0" \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY=""
 
       - name: Build Native macOS Targets (Release)
-        run: cmake --build build-mac --config Release --parallel 4
+        run: cmake --build build-mac --config Release --target StageOn_Standalone StageOn_VST3 --parallel 4
 
-      - name: Package Standalone, AU & VST3 into Universal DMG
+      - name: Sign & Package Separate .app and .vst3 Archives
         run: |
           set -euo pipefail
-          rm -rf stageon-mac-dist Stage-On-macOS-Universal.dmg
-          mkdir -p stageon-mac-dist
-          cp -R build-mac/*_artefacts/Release/Standalone/*.app stageon-mac-dist/
-          cp -R build-mac/*_artefacts/Release/AU/*.component stageon-mac-dist/
-          cp -R build-mac/*_artefacts/Release/VST3/*.vst3 stageon-mac-dist/
-          xattr -cr stageon-mac-dist || true
-          for bundle in stageon-mac-dist/*.app stageon-mac-dist/*.component stageon-mac-dist/*.vst3; do
+          rm -rf stageon-mac-out
+          mkdir -p stageon-mac-out/app stageon-mac-out/vst3
+
+          cp -R build-mac/*_artefacts/Release/Standalone/*.app stageon-mac-out/app/
+          cp -R build-mac/*_artefacts/Release/VST3/*.vst3 stageon-mac-out/vst3/
+
+          xattr -cr stageon-mac-out || true
+          for bundle in stageon-mac-out/app/*.app stageon-mac-out/vst3/*.vst3; do
             codesign --force --deep --sign - "$bundle"
           done
-          ls -la stageon-mac-dist
-          hdiutil create \
-            -volname "Stage On" \
-            -srcfolder stageon-mac-dist \
-            -ov \
-            -format UDZO \
-            Stage-On-macOS-Universal.dmg
 
-      - name: Upload macOS Universal DMG
+          APP_BUNDLE="$(ls -d stageon-mac-out/app/*.app | head -n 1)"
+          VST3_BUNDLE="$(ls -d stageon-mac-out/vst3/*.vst3 | head -n 1)"
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "Stage-On-macOS-${{ matrix.label }}-App.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$VST3_BUNDLE" "Stage-On-macOS-${{ matrix.label }}-VST3.zip"
+          ls -lh Stage-On-macOS-${{ matrix.label }}-*.zip
+
+      - name: Upload macOS ${{ matrix.label }} Standalone (.app)
         uses: actions/upload-artifact@v4
         with:
-          name: Stage-On-macOS-Universal-DMG
-          path: Stage-On-macOS-Universal.dmg
+          name: Stage-On-macOS-${{ matrix.label }}-App
+          path: Stage-On-macOS-${{ matrix.label }}-App.zip
+          if-no-files-found: error
+
+      - name: Upload macOS ${{ matrix.label }} VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stage-On-macOS-${{ matrix.label }}-VST3
+          path: Stage-On-macOS-${{ matrix.label }}-VST3.zip
           if-no-files-found: error
 
   build-windows:

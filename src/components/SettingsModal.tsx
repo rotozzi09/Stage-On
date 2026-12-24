@@ -18,6 +18,7 @@ import {
   AlertOctagon,
   RotateCcw,
 } from 'lucide-react';
+import { FxKnob } from './FxKnob';
 
 const CHANNEL_LETTERS: Record<string, string> = {
   ch1: 'S',
@@ -46,6 +47,9 @@ interface SettingsModalProps {
   onSelectMidiDevice: (deviceId: string) => void;
   midiAccessStatus: 'ready' | 'unsupported' | 'denied';
   onRefreshMidi: () => void;
+  onRefreshAudio: () => void;
+  onOpenNativeAudioSettings?: () => void;
+  isNativeApp?: boolean;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -65,6 +69,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSelectMidiDevice,
   midiAccessStatus,
   onRefreshMidi,
+  onRefreshAudio,
+  onOpenNativeAudioSettings,
+  isNativeApp = false,
 }) => {
   const tapTimesRef = useRef<number[]>([]);
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -106,7 +113,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }}
       />
 
-      <div className="bg-[#070f1e] border border-white/[0.12] rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+      <div data-theme-surface="settings" className="bg-[#070f1e] border border-white/[0.12] rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-[#050b16] border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
@@ -223,35 +230,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>Reset</span>
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
+              <div className="grid grid-cols-3 gap-3 pt-1">
                 {[
                   { key: 'lowDb' as const, label: 'GRAVE · 160 Hz', value: eq.lowDb },
                   { key: 'midDb' as const, label: 'MÉDIO · 1 kHz', value: eq.midDb },
                   { key: 'highDb' as const, label: 'AGUDO · 5.5 kHz', value: eq.highDb },
-                ].map((band) => (
-                  <div key={band.key} className="space-y-1">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="text-slate-400">{band.label}</span>
-                      <span className={band.value === 0 ? 'text-slate-300' : 'text-cyan-300 font-bold'}>
-                        {band.value > 0 ? `+${band.value.toFixed(1)}` : band.value.toFixed(1)} dB
-                      </span>
+                ].map((band) => {
+                  const norm = Math.max(0, Math.min(1, (band.value + 12) / 24));
+                  const formatted = `${band.value > 0 ? '+' : ''}${band.value.toFixed(1)} dB`;
+                  return (
+                    <div key={band.key} className="flex justify-center py-1">
+                      <FxKnob
+                        label={band.label}
+                        valueDisplay={formatted}
+                        norm={norm}
+                        defaultNorm={0.5}
+                        accentColor={band.value === 0 ? '#94a3b8' : '#22d3ee'}
+                        onChangeNorm={(nextNorm) => {
+                          const rawDb = nextNorm * 24 - 12;
+                          const snappedDb = Math.round(rawDb * 2) / 2;
+                          onUpdatePerformanceSettings({
+                            ...performanceSettings,
+                            masterEq: { ...eq, [band.key]: Math.max(-12, Math.min(12, snappedDb)) },
+                          });
+                        }}
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={-12}
-                      max={12}
-                      step={0.5}
-                      value={band.value}
-                      onChange={(e) =>
-                        onUpdatePerformanceSettings({
-                          ...performanceSettings,
-                          masterEq: { ...eq, [band.key]: Number(e.target.value) },
-                        })
-                      }
-                      className="w-full accent-cyan-400 cursor-pointer"
-                    />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -279,17 +285,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
-            {midiAccessStatus === 'unsupported' ? (
+            {midiAccessStatus === 'unsupported' && connectedControllers.length === 0 ? (
               <div className="rounded-lg bg-[#050b16] border border-amber-400/25 px-3 py-2.5 text-[11px] text-amber-300">
-                Navegador sem suporte a Web MIDI API para detecção USB automática.
+                Nenhum controlador MIDI detectado automaticamente neste ambiente. Conecte via USB ou interface USB-MIDI (5 pinos DIN) e clique em Atualizar.
               </div>
-            ) : midiAccessStatus === 'denied' ? (
+            ) : midiAccessStatus === 'denied' && connectedControllers.length === 0 ? (
               <div className="rounded-lg bg-[#050b16] border border-red-400/25 px-3 py-2.5 text-[11px] text-red-300">
-                Permissão de acesso MIDI negada pelo navegador. Libere o acesso MIDI e clique em Atualizar.
+                Permissão de acesso MIDI negada pelo sistema. Libere o acesso MIDI e clique em Atualizar.
               </div>
             ) : connectedControllers.length === 0 ? (
               <div className="rounded-lg bg-[#050b16] border border-white/[0.07] px-3 py-3 text-[11px] text-slate-400">
-                Nenhum controlador MIDI conectado no momento. Conecte um controlador USB/MIDI e clique em Atualizar.
+                Nenhum controlador MIDI conectado no momento. Teclados USB, Bluetooth MIDI e MIDI tradicional de 5 pinos (via adaptador USB-MIDI ou interface de áudio) aparecem aqui automaticamente ao conectar.
               </div>
             ) : (
               <div className="space-y-2">
@@ -399,37 +405,72 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Audio Device Settings */}
+          {/* 4. Audio Device Settings (real automatic hardware detection) */}
           <div className="space-y-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
-            <div className="flex items-center gap-2 text-cyan-300 font-bold">
-              <HardDrive className="w-4 h-4" />
-              <span>Configuração de Áudio</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-cyan-300 font-bold">
+                <HardDrive className="w-4 h-4" />
+                <span>Configuração de Áudio</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {isNativeApp && audioSettings.isStandalone && onOpenNativeAudioSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenNativeAudioSettings}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] text-cyan-200 font-medium transition-colors cursor-pointer"
+                  >
+                    Painel Nativo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onRefreshAudio}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[11px] text-slate-200 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>Detectar</span>
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 pt-1 font-mono">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 font-mono">
               <div className="space-y-1">
                 <span className="text-slate-400 text-[11px]">Driver de Áudio</span>
                 <select
                   value={audioSettings.deviceType}
+                  disabled={audioSettings.deviceTypes.length === 0}
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, deviceType: e.target.value })}
-                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08]"
+                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08] disabled:opacity-60"
                 >
-                  <option value="CoreAudio">CoreAudio (macOS)</option>
-                  <option value="ASIO">ASIO (Windows Ultra-Low Latency)</option>
-                  <option value="WASAPI">WASAPI Exclusive (Windows)</option>
+                  {audioSettings.deviceTypes.length === 0 ? (
+                    <option value="">Padrão do sistema</option>
+                  ) : (
+                    audioSettings.deviceTypes.map((dt) => (
+                      <option key={dt} value={dt}>
+                        {dt}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 
               <div className="space-y-1">
-                <span className="text-slate-400 text-[11px]">Dispositivo de Saída</span>
+                <span className="text-slate-400 text-[11px]">Dispositivo de Saída (USB · Bluetooth · Sistema)</span>
                 <select
                   value={audioSettings.outputDeviceName}
+                  disabled={audioSettings.outputDevices.length === 0}
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, outputDeviceName: e.target.value })}
-                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08]"
+                  className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08] disabled:opacity-60"
                 >
-                  <option value="Default Output">Default Built-in / Audio Interface</option>
-                  <option value="Universal Audio Apollo Twin USB">Universal Audio Apollo Twin USB</option>
-                  <option value="Focusrite Scarlett 18i20 USB">Focusrite Scarlett 18i20 USB</option>
+                  {audioSettings.outputDevices.length === 0 ? (
+                    <option value="">Nenhum dispositivo listado — clique em Detectar</option>
+                  ) : (
+                    audioSettings.outputDevices.map((dev) => (
+                      <option key={dev} value={dev}>
+                        {dev}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 
@@ -440,10 +481,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, sampleRate: Number(e.target.value) })}
                   className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08]"
                 >
-                  <option value={44100}>44.1 kHz</option>
-                  <option value={48000}>48.0 kHz</option>
-                  <option value={88200}>88.2 kHz</option>
-                  <option value={96000}>96.0 kHz</option>
+                  {(audioSettings.sampleRates.length > 0 ? audioSettings.sampleRates : [44100, 48000, 88200, 96000]).map((sr) => (
+                    <option key={sr} value={sr}>
+                      {(sr / 1000).toFixed(1)} kHz
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -454,14 +496,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => onUpdateAudioSettings({ ...audioSettings, bufferSize: Number(e.target.value) })}
                   className="w-full bg-[#050b16] text-slate-200 p-2 rounded-lg border border-white/[0.08]"
                 >
-                  <option value={64}>64 samples (Ultra-Low Latency)</option>
-                  <option value={128}>128 samples</option>
-                  <option value={256}>256 samples</option>
-                  <option value={512}>512 samples</option>
-                  <option value={1024}>1024 samples</option>
+                  {(audioSettings.bufferSizes.length > 0 ? audioSettings.bufferSizes : [64, 128, 256, 512, 1024]).map((bs) => (
+                    <option key={bs} value={bs}>
+                      {bs} samples{bs <= 64 ? ' (Ultra-Low Latency)' : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
+
+            <p className="text-[10.5px] text-slate-400 leading-relaxed pt-0.5">
+              Interfaces USB, saídas Bluetooth e dispositivos integrados são reconhecidos automaticamente ao conectar. Controladores MIDI de 5 pinos (DIN) conectados via adaptador USB-MIDI ou interface de áudio aparecem na seção de Controladores MIDI acima.
+            </p>
           </div>
 
           {/* 5. Backup & Restore (Presets, MIDI Learn, BPM, EQ, VST3/AU Rack) */}

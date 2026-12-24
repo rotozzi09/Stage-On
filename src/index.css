@@ -114,3 +114,793 @@ input[type="number"]::-webkit-outer-spin-button {
 input[type="number"] {
   -moz-appearance: textfield;
 }
+
+/* ==========================================================================
+   CARTOON / CEL-SHADED COMIC THEME (exact same layout, swapped visual style)
+   Scoped strictly to html[data-theme="cartoon"] so default stays untouched.
+   ========================================================================== */
+
+html[data-theme="cartoon"],
+html[data-theme="cartoon"] body,
+html[data-theme="cartoon"] #root {
+  background-color: #7dd3fc;
+  color: #18181b;
+  font-family: 'Fredoka', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html[data-theme="cartoon"] .fluid-stage-bg {
+  background-color: #bae6fd;
+  background-image:
+    radial-gradient(rgba(24, 24, 27, 0.09) 1.6px, transparent 1.6px),
+    radial-gradient(circle at 12% 14%, rgba(254, 240, 138, 0.92) 0%, rgba(254, 240, 138, 0.18) 28%, transparent 56%),
+    radial-gradient(circle at 90% 88%, rgba(251, 207, 232, 0.72) 0%, transparent 45%),
+    linear-gradient(160deg, #93c5fd 0%, #bae6fd 34%, #fef3c7 76%, #fde68a 100%);
+  background-size: 20px 20px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+/* Scrollbar */
+html[data-theme="cartoon"] .fluid-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 253, 245, 0.85);
+}
+
+html[data-theme="cartoon"] .fluid-scroll::-webkit-scrollbar-thumb {
+  background: #facc15;
+  border: 2px solid #18181b;
+  border-radius: 9999px;
+}
+
+html[data-theme="cartoon"] .fluid-scroll::-webkit-scrollbar-thumb:hover {
+  background: #fb923c;
+}
+
+/* Flowchart signal wires: crisp ink-style comic lines without neon blur */
+html[data-theme="cartoon"] svg.fixed.inset-0 path,
+html[data-theme="cartoon"] svg.fixed.inset-0 circle {
+  filter: none !important;
+}
+
+html[data-theme="cartoon"] svg.fixed.inset-0 path[stroke^="rgba("] {
+  stroke: rgba(24, 24, 27, 0.22);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+
+html[data-theme="cartoon"] svg.fixed.inset-0 g > path {
+  stroke-width: 3;
+}
+
+html[data-theme="cartoon"] svg.fixed.inset-0 g > circle {
+  stroke: #18181b;
+  stroke-width: 1.8;
+}
+
+/* Header & Top Controls */
+html[data-theme="cartoon"] header > div:first-child button[data-logo-origin="true"] {
+  background-color: #fffdf5 !important;
+  border: 2.5px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  --tw-ring-color: transparent !important;
+}
+
+html[data-theme="cartoon"] header > div:first-child > div {
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+html[data-theme="cartoon"] header > div:first-child > div > span:first-child {
+  color: #18181b !important;
+  text-shadow: 2px 2px 0 #ffffff;
+}
+
+html[data-theme="cartoon"] header > div:first-child > div > span:last-child {
+  color: #0284c7 !important;
+  text-shadow: 2px 2px 0 #fde047;
+}
+
+html[data-theme="cartoon"] header input[type="text"] {
+  background-color: #fffdf5 !important;
+  color: #18181b !important;
+  border: 2.5px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  backdrop-filter: none !important;
+  font-weight: 600;
+}
+
+html[data-theme="cartoon"] header input[type="text"]::placeholder {
+  color: #64748b !important;
+}
+
+/* Preset buttons 1..8 */
+html[data-theme="cartoon"] header > div:nth-child(2) button {
+  border: 2.5px solid #18181b !important;
+  box-shadow: 2.5px 2.5px 0 #18181b !important;
+  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+}
+
+html[data-theme="cartoon"] header > div:nth-child(2) button:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0.5px 0.5px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] header > div:nth-child(2) .flex button[class*="bg-white/[0.06]"] {
+  background-color: #fffdf5 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] header > div:nth-child(2) .flex button[class*="bg-white/[0.1]"] {
+  background-color: #fef08a !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] header > div:nth-child(2) .flex button[class*="bg-[#1ea7ff]"] {
+  background-color: #38bdf8 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] header > div:nth-child(2) > button:last-child {
+  background-color: #facc15 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] header > div:nth-child(2) > button:last-child:hover {
+  background-color: #fde047 !important;
+}
+
+/* Right header icon buttons */
+html[data-theme="cartoon"] header > div:last-child > button,
+html[data-theme="cartoon"] header > div:last-child > div > button {
+  background-color: #fffdf5 !important;
+  color: #18181b !important;
+  border: 2.5px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme="cartoon"] header > div:last-child > button:hover,
+html[data-theme="cartoon"] header > div:last-child > div > button:hover {
+  background-color: #fef08a !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] header > div:last-child > button[class*="bg-amber-500"],
+html[data-theme="cartoon"] header > div:last-child > div > button[class*="bg-cyan-500"] {
+  background-color: #38bdf8 !important;
+  color: #18181b !important;
+}
+
+/* 3-dots overflow dropdown menu */
+html[data-theme="cartoon"] header > div:last-child > div.relative > div[class*="absolute"] {
+  background-color: #fffdf5 !important;
+  border: 3px solid #18181b !important;
+  box-shadow: 6px 6px 0 #18181b !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme="cartoon"] header > div:last-child > div.relative > div[class*="absolute"] button {
+  color: #18181b !important;
+  font-weight: 600;
+}
+
+html[data-theme="cartoon"] header > div:last-child > div.relative > div[class*="absolute"] button:hover {
+  background-color: #fef08a !important;
+}
+
+html[data-theme="cartoon"] header > div:last-child > div.relative > div[class*="absolute"] button[class*="text-red-400"] {
+  color: #dc2626 !important;
+}
+
+html[data-theme="cartoon"] header > div:last-child > div.relative > div[class*="absolute"] div[class*="border-t"] {
+  border-color: rgba(24, 24, 27, 0.2) !important;
+}
+
+html[data-theme="cartoon"] header [data-theme-menu-section="true"] > div:first-child {
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] header [data-theme-menu-section="true"] svg {
+  color: #0284c7 !important;
+}
+
+html[data-theme="cartoon"] header [data-theme-option="default"] {
+  background-color: #f1f5f9 !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] header [data-theme-option="cartoon"] {
+  background-color: #facc15 !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+}
+
+/* Sidebar (Timbres) */
+html[data-theme="cartoon"] aside {
+  background-color: #fff9e8 !important;
+  border: 3px solid #18181b !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme="cartoon"] aside nav > div {
+  color: #18181b !important;
+  font-weight: 700;
+  border: 2px solid transparent !important;
+}
+
+html[data-theme="cartoon"] aside nav > div:hover {
+  background-color: #fef08a !important;
+  border-color: #18181b !important;
+}
+
+html[data-theme="cartoon"] aside nav > div > button {
+  background-color: #22d3ee !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] aside nav > div > span[class*="text-cyan-300"] {
+  color: #0369a1 !important;
+  font-weight: 700;
+}
+
+html[data-theme="cartoon"] aside > div:last-child button {
+  background-color: #facc15 !important;
+  color: #18181b !important;
+  border: 2.5px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+  font-weight: 700;
+}
+
+html[data-theme="cartoon"] aside > div:last-child button svg {
+  color: #18181b !important;
+}
+
+/* Channel Strip & Master Strip Cards */
+html[data-theme="cartoon"] [data-channel-card] {
+  --cc-stripe: #38bdf8;
+  --cc-tint: #e0f2fe;
+  background: #fffdf5 !important;
+  border: 3px solid #18181b !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+  border-radius: 16px !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card="ch1"] { --cc-stripe: #3b82f6; --cc-tint: #dbeafe; }
+html[data-theme="cartoon"] [data-channel-card="ch2"] { --cc-stripe: #fb923c; --cc-tint: #ffedd5; }
+html[data-theme="cartoon"] [data-channel-card="ch3"] { --cc-stripe: #a855f7; --cc-tint: #f3e8ff; }
+html[data-theme="cartoon"] [data-channel-card="ch4"] { --cc-stripe: #facc15; --cc-tint: #fef9c3; }
+html[data-theme="cartoon"] [data-channel-card="ch5"] { --cc-stripe: #22d3ee; --cc-tint: #cffafe; }
+html[data-theme="cartoon"] [data-channel-card="ch6"] { --cc-stripe: #f472b6; --cc-tint: #fce7f3; }
+html[data-theme="cartoon"] [data-channel-card="ch7"] { --cc-stripe: #f87171; --cc-tint: #fee2e2; }
+html[data-theme="cartoon"] [data-channel-card="master"] { --cc-stripe: #34d399; --cc-tint: #d1fae5; }
+
+/* Solid comic top & bottom accent bands (replace neon bars) */
+html[data-theme="cartoon"] [data-channel-card] > div[aria-hidden="true"]:nth-child(1) {
+  height: 7px !important;
+  background: var(--cc-stripe) !important;
+  box-shadow: 0 2px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] > div[aria-hidden="true"]:nth-child(2) {
+  height: 5px !important;
+  background: var(--cc-stripe) !important;
+  box-shadow: 0 -2px 0 #18181b !important;
+}
+
+/* Upper wallpaper section separated cleanly with thick ink line */
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) {
+  border-bottom: 3px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) span.text-white,
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) div.text-white {
+  text-shadow: 2px 2px 0 #18181b, -1px -1px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) div[class*="text-slate-300"],
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) div[class*="text-slate-400"],
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) span[class*="text-slate-300"],
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(3) span[class*="text-slate-400"] {
+  color: #f8fafc !important;
+  text-shadow: 1.5px 1.5px 0 #18181b;
+}
+
+/* Mixer body buttons inside cards */
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-white/[0.06]"],
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-white/[0.07]"] {
+  background-color: var(--cc-tint) !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-white/[0.06]"]:hover,
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-white/[0.07]"]:hover {
+  background-color: #fde047 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-white/[0.06]"]:active,
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-white/[0.07]"]:active {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: 0.5px 0.5px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-red-500"],
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-emerald-500/2"],
+html[data-theme="cartoon"] [data-channel-card] button[class*="border-white/60"],
+html[data-theme="cartoon"] [data-channel-card] button[class*="border-white/40"],
+html[data-theme="cartoon"] [data-channel-card] button[class*="border-white/80"] {
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-emerald-500/2"] {
+  background-color: #34d399 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-emerald-500/2"] svg,
+html[data-theme="cartoon"] [data-channel-card] button[class*="bg-emerald-500/2"] span {
+  color: #18181b !important;
+}
+
+/* dB scale, numeric readouts & Master footer text on cream card body */
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(n+4) div[class*="text-slate-300"],
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(n+4) div[class*="text-slate-400"],
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(n+4) span[class*="text-slate-300"],
+html[data-theme="cartoon"] [data-channel-card] > div:nth-child(n+4) span[class*="text-slate-400"],
+html[data-theme="cartoon"] [data-channel-card] > div[class*="text-slate-300"] {
+  color: #18181b !important;
+  font-weight: 700;
+}
+
+html[data-theme="cartoon"] [data-channel-card="master"] > div:last-child {
+  background-color: #d1fae5 !important;
+  border-top: 2.5px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card="master"] > div:last-child div {
+  color: #18181b !important;
+}
+
+/* Fader rail & cap cartoon styling */
+html[data-theme="cartoon"] [data-channel-card] div[class*="bg-[#03060d]"] {
+  background-color: #e2e8f0 !important;
+  border: 2px solid #18181b !important;
+  box-shadow: inset 1px 1px 0 rgba(24, 24, 27, 0.25) !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] div[class*="blur-[5px]"] {
+  display: none !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] div[class*="w-[26px] h-[38px]"] {
+  border: 2.5px solid #18181b !important;
+  box-shadow: 2.5px 3px 0 #18181b !important;
+  border-radius: 8px !important;
+}
+
+/* Peak meters keep crisp dark LCD backing framed by ink border */
+html[data-theme="cartoon"] [data-channel-card] div[class*="bg-[#03060d]/90"],
+html[data-theme="cartoon"] [data-channel-card="master"] div[class*="bg-black/45"] {
+  background-color: #1e293b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card="master"] div[class*="bg-black/45"] span {
+  color: #f8fafc !important;
+}
+
+/* Knob label value readability on cream card */
+html[data-theme="cartoon"] [data-channel-card] span[style*="color:"] {
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] svg path[stroke="rgba(255,255,255,0.1)"] {
+  stroke: #cbd5e1 !important;
+  stroke-width: 4 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] svg circle[r="18"] {
+  stroke: #18181b !important;
+  stroke-width: 2.5 !important;
+}
+
+/* Virtual Keyboard */
+html[data-theme="cartoon"] div[class*="h-28 bg-[#040913]"] {
+  background-color: #18181b !important;
+  border-top: 3.5px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] div[class*="h-28 bg-[#040913]"] div[class*="from-cyan-200"] {
+  background: linear-gradient(180deg, #fef08a 0%, #facc15 100%) !important;
+}
+
+/* Modal backdrops: sunny comic halftone dim instead of gloomy black */
+html[data-theme="cartoon"] div.fixed.inset-0.z-50 {
+  background-color: rgba(24, 24, 27, 0.48) !important;
+  background-image: radial-gradient(rgba(255, 253, 245, 0.08) 1.5px, transparent 1.5px) !important;
+  background-size: 16px 16px !important;
+  backdrop-filter: blur(2px) !important;
+}
+
+/* ==========================================================================
+   ALL SECONDARY SCREENS: Drawers, Modals, Pads, Settings, VST3, Timbres
+   Unified warm cream & thick ink cel-shaded comic palette.
+   ========================================================================== */
+
+html[data-theme="cartoon"] [data-theme-surface="effects"],
+html[data-theme="cartoon"] [data-theme-surface="pads"],
+html[data-theme="cartoon"] [data-theme-surface="settings"],
+html[data-theme="cartoon"] [data-theme-surface="vst3"],
+html[data-theme="cartoon"] [data-theme-surface="timbre-manager"],
+html[data-theme="cartoon"] [data-theme-surface="timbre-picker"] {
+  background-color: #fffdf5 !important;
+  color: #18181b !important;
+  border: 3.5px solid #18181b !important;
+  box-shadow: 7px 7px 0 #18181b !important;
+  backdrop-filter: none !important;
+  border-radius: 18px !important;
+}
+
+/* Header & Footer bars of every modal/drawer */
+html[data-theme="cartoon"] [data-theme-surface="settings"] > div:first-child,
+html[data-theme="cartoon"] [data-theme-surface="timbre-manager"] > div:first-child,
+html[data-theme="cartoon"] [data-theme-surface="timbre-picker"] > div:first-child,
+html[data-theme="cartoon"] [data-theme-surface="effects"] > div:first-child {
+  background-color: #bae6fd !important;
+  border-bottom: 3px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="vst3"] > div:first-child {
+  background-color: #a7f3d0 !important;
+  border-bottom: 3px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="pads"] > div:first-child {
+  background-color: #fef08a !important;
+  border-bottom: 3px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="settings"] > div:last-child,
+html[data-theme="cartoon"] [data-theme-surface="vst3"] > div:last-child,
+html[data-theme="cartoon"] [data-theme-surface="timbre-manager"] > div:last-child {
+  background-color: #fef3c7 !important;
+  border-top: 3px solid #18181b !important;
+}
+
+/* Effects sub-bar & VST3 action/routing bar */
+html[data-theme="cartoon"] [data-theme-surface="effects"] > div:nth-child(2),
+html[data-theme="cartoon"] [data-theme-surface="vst3"] > div:nth-child(2) {
+  background-color: #fef9c3 !important;
+  border-bottom: 2.5px solid #18181b !important;
+}
+
+/* Global ink text on cream surfaces (neutralize dark-mode pale text utilities) */
+html[data-theme="cartoon"] [data-theme-surface] {
+  color: #18181b;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-white"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-slate-100"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-slate-200"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-slate-300"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-slate-400"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-slate-500"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-slate-600"] {
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-cyan-200"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-cyan-300"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-cyan-400"] {
+  color: #0369a1 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-emerald-200"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-emerald-300"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-emerald-400"] {
+  color: #047857 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-amber-100"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-amber-200"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-amber-300"] {
+  color: #92400e !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-red-100"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-red-200"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-red-300"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="text-red-400"] {
+  color: #b91c1c !important;
+}
+
+/* Inner section cards across all modals/drawers */
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#0a1426]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#0a162a]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#0c192e]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#091428]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#071020]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#060d1a]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#060d1c]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-slate-900"] {
+  background-color: #fff7e0 !important;
+  border-color: #18181b !important;
+}
+
+/* Elevated nested rows / strips inside section cards */
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#050b16]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#050c18]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-[#0b1424]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-slate-950"] {
+  background-color: #ffffff !important;
+  border-color: #18181b !important;
+}
+
+/* Give FX cards and Settings/Timbre cards crisp comic ink frames & shadows */
+html[data-theme="cartoon"] [data-theme-surface="effects"] [class*="rounded-xl"],
+html[data-theme="cartoon"] [data-theme-surface="settings"] div[class*="rounded-xl"],
+html[data-theme="cartoon"] [data-theme-surface="timbre-manager"] div[class*="rounded-xl"],
+html[data-theme="cartoon"] [data-theme-surface="vst3"] div[class*="rounded-xl"] {
+  border: 2.5px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+}
+
+/* Soft borders converted to crisp ink lines */
+html[data-theme="cartoon"] [data-theme-surface] [class*="border-white/"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="border-slate-800"] {
+  border-color: rgba(24, 24, 27, 0.35) !important;
+}
+
+/* Empty state dashed boxes */
+html[data-theme="cartoon"] [data-theme-surface] [class*="border-dashed"] {
+  background-color: #fef9c3 !important;
+  border: 2.5px dashed #18181b !important;
+  box-shadow: none !important;
+}
+
+/* Subtle tinted row backgrounds */
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-black/20"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-black/25"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-white/[0.02]"],
+html[data-theme="cartoon"] [data-theme-surface] [class*="bg-white/[0.03]"] {
+  background-color: #fff3c4 !important;
+}
+
+/* Inputs & Selects across all screens */
+html[data-theme="cartoon"] [data-theme-surface] input[type="text"],
+html[data-theme="cartoon"] [data-theme-surface] input[type="number"],
+html[data-theme="cartoon"] [data-theme-surface] select {
+  background-color: #ffffff !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] input::placeholder {
+  color: #64748b !important;
+}
+
+/* Buttons across all secondary screens */
+html[data-theme="cartoon"] [data-theme-surface] button {
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+  font-weight: 700 !important;
+  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] button:active:not(:disabled) {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: 0.5px 0.5px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-white/"],
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-black/75"],
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-slate-900"] {
+  background-color: #ffffff !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-white/"]:hover:not(:disabled),
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-black/75"]:hover:not(:disabled),
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-slate-900"]:hover:not(:disabled) {
+  background-color: #fef08a !important;
+}
+
+/* Primary cyan action/toggle buttons */
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-cyan-400"],
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-cyan-500"],
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-cyan-600"] {
+  background-color: #38bdf8 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-cyan-400"]:hover:not(:disabled),
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-cyan-500"]:hover:not(:disabled),
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-cyan-600"]:hover:not(:disabled) {
+  background-color: #7dd3fc !important;
+}
+
+/* Emerald action/toggle buttons (VST3 active, Export, Native File, Concluir) */
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-emerald-500"] {
+  background-color: #34d399 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-emerald-500"]:hover:not(:disabled) {
+  background-color: #6ee7b7 !important;
+}
+
+/* Amber action/toggle buttons (Magic FX ON, Drum Kit) */
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-amber-400"],
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-amber-500"] {
+  background-color: #facc15 !important;
+  color: #18181b !important;
+}
+
+/* Red / Danger buttons (Panic, Remover, Clear) */
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-red-500"] {
+  background-color: #f87171 !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] button[class*="bg-red-500"]:hover:not(:disabled) {
+  background-color: #ef4444 !important;
+  color: #ffffff !important;
+}
+
+/* Selected channel/settings rows */
+html[data-theme="cartoon"] [data-theme-surface="settings"] button[class*="bg-cyan-500/15"] {
+  background-color: #bae6fd !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-picker"] button[class*="bg-[#0a162a]"] {
+  background-color: #ffffff !important;
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-picker"] button[class*="bg-[#0a162a]"]:hover {
+  background-color: #fef08a !important;
+}
+
+/* Badge pills (e.g. CONECTADO, VST3, AU) */
+html[data-theme="cartoon"] [data-theme-surface] span[class*="bg-emerald-500/"],
+html[data-theme="cartoon"] [data-theme-surface] div[class*="bg-cyan-500/20"] {
+  background-color: #a7f3d0 !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  font-weight: 700 !important;
+}
+
+/* Selected Timbre/Channel letter badges in Settings */
+html[data-theme="cartoon"] [data-theme-surface="settings"] span[class*="bg-white/[0.08]"] {
+  background-color: #facc15 !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+}
+
+/* Continuous Pad + Drum Pad Strip specifics */
+html[data-theme="cartoon"] [data-theme-surface="pads"] div[class*="bg-[#03060d]"] {
+  background-color: #e2e8f0 !important;
+  border: 2px solid #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="pads"] div[class*="bg-[#03060d]/90"] {
+  background-color: #1e293b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 2px 2px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="pads"] div[class*="blur-[5px]"] {
+  display: none !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="pads"] div[class*="w-[26px] h-[38px]"] {
+  border: 2.5px solid #18181b !important;
+  box-shadow: 2.5px 3px 0 #18181b !important;
+  border-radius: 8px !important;
+}
+
+/* Keep drum pad colorful comic look with thick ink outlines */
+html[data-theme="cartoon"] [data-theme-surface="pads"] .grid-cols-4 button {
+  border: 2.5px solid #18181b !important;
+  box-shadow: 3px 3px 0 #18181b !important;
+}
+
+/* FxKnob cartoon look inside EffectsDrawer & ContinuousPadStrip */
+html[data-theme="cartoon"] [data-theme-surface] svg path[stroke="rgba(255,255,255,0.1)"] {
+  stroke: #cbd5e1 !important;
+  stroke-width: 4 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] svg path[style*="drop-shadow"] {
+  filter: none !important;
+  stroke-width: 4.5 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] svg circle[r="17.5"] {
+  stroke: #18181b !important;
+  stroke-width: 2.5 !important;
+}
+
+/* Floating MIDI Learn Banner */
+html[data-theme="cartoon"] [data-theme-surface="midi-banner"] {
+  background-color: #fef08a !important;
+  border: 3px solid #18181b !important;
+  box-shadow: 4px 4px 0 #18181b !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="midi-banner"] span {
+  color: #18181b !important;
+  font-weight: 700 !important;
+}
+
+/* Error Toast */
+html[data-theme="cartoon"] [data-theme-surface="error-toast"] {
+  background-color: #fecaca !important;
+  border: 3px solid #18181b !important;
+  box-shadow: 5px 5px 0 #18181b !important;
+  color: #18181b !important;
+  font-weight: 700 !important;
+}
+
+/* Store armed blink in comic style */
+html[data-theme="cartoon"] .store-armed-blink {
+  box-shadow: 3px 3px 0 #18181b !important;
+}
+
+/* Quick Card Timbre Dropdown & Slim Step Arrows */
+html[data-theme="cartoon"] [data-theme-surface="timbre-dropdown"] {
+  background-color: #fffef7 !important;
+  border: 3px solid #18181b !important;
+  box-shadow: 4px 4px 0 #18181b !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-dropdown"] > div:first-child {
+  background-color: #fef08a !important;
+  border-bottom: 2px solid #18181b !important;
+  color: #18181b !important;
+  font-weight: 800 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-dropdown"] > div:first-child span:last-child {
+  color: #0369a1 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-dropdown"] button {
+  color: #18181b !important;
+  font-weight: 600 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-dropdown"] button:hover {
+  background-color: #bae6fd !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface="timbre-dropdown"] button[class*="bg-cyan-500/20"] {
+  background-color: #fef08a !important;
+  font-weight: 800 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] .timbre-step-btn {
+  background-color: rgba(255, 255, 255, 0.88) !important;
+  color: #18181b !important;
+  border: 1.5px solid #18181b !important;
+  box-shadow: 1.5px 1.5px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] .timbre-step-btn:hover:not(:disabled) {
+  background-color: #fef08a !important;
+}
+

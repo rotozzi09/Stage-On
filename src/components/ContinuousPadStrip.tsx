@@ -97,6 +97,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
   const [flashingDrumPads, setFlashingDrumPads] = useState<Record<number, number>>({});
 
   const padVolume = typeof pads.volume === 'number' ? pads.volume : 0.85;
+  const padOctave = typeof pads.octave === 'number' ? pads.octave : 0;
   const drumVolume = typeof drumPads.volume === 'number' ? drumPads.volume : 0.85;
 
   const flashDrumPad = (index: number) => {
@@ -129,7 +130,8 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
       next.cutoff,
       next.plusFifth,
       next.plusOctave,
-      nextVol
+      nextVol,
+      next.octave ?? 0
     );
   };
 
@@ -390,7 +392,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
   const anyDrumLoaded = drumPads.pads.some((p) => Boolean(p.fileName));
 
   return (
-    <div className="flex flex-col w-[860px] max-w-[96vw] max-h-[86vh] bg-[#070f1e]/95 border border-cyan-400/35 rounded-2xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl select-none">
+    <div data-theme-surface="pads" className="flex flex-col w-[860px] max-w-[96vw] max-h-[86vh] bg-[#070f1e]/95 border border-cyan-400/35 rounded-2xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl select-none">
       {/* Hidden file inputs */}
       <input
         ref={fileInputRef}
@@ -602,7 +604,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
             <div className="px-3 py-2.5 bg-slate-950/80 border-b border-slate-800/80 flex items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <div className="text-[10px] font-medium text-slate-400 leading-none mb-1">
-                  Timbre do Pad (.wav)
+                  Timbre do Pad
                 </div>
                 <div className="text-[11.5px] font-semibold text-cyan-200 truncate">
                   {pads.sampleName || 'Nenhum timbre carregado'}
@@ -614,7 +616,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="h-7 px-2.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-200 hover:text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  title="Carregar timbre (.wav ou áudio)"
+                  title="Carregar timbre"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{pads.sampleName ? 'Trocar' : 'Carregar'}</span>
@@ -658,6 +660,72 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                   </MidiMappable>
                 );
               })}
+            </div>
+
+            {/* Octave Shift Row (- Oitava / + Oitava) */}
+            <div className="px-3 py-2 bg-slate-950/70 border-b border-slate-800/80 flex items-center justify-between gap-2">
+              <MidiMappable
+                controlId="pad:octaveDown"
+                label="Pad Contínuo · - Oitava"
+                kind="trigger"
+                className="flex-1"
+                badgeClassName="-top-1.5 -right-1"
+              >
+                <button
+                  type="button"
+                  disabled={padOctave <= -3}
+                  onClick={() => {
+                    const nextOct = Math.max(-3, padOctave - 1);
+                    const next = { ...pads, octave: nextOct };
+                    syncAudioPad(next);
+                    onUpdate(next);
+                  }}
+                  className="w-full py-1.5 px-2 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700/80 text-slate-200 hover:text-white text-[11px] font-mono font-bold transition-colors cursor-pointer"
+                  title="Descer 1 oitava (mais grave)"
+                >
+                  - Oitava
+                </button>
+              </MidiMappable>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = { ...pads, octave: 0 };
+                  syncAudioPad(next);
+                  onUpdate(next);
+                }}
+                className={`min-w-[44px] py-1.5 px-2 rounded-md border text-[11px] font-mono font-bold tabular-nums transition-colors cursor-pointer ${
+                  padOctave !== 0
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-400'
+                }`}
+                title="Oitava atual (clique para zerar em 0)"
+              >
+                {padOctave > 0 ? `+${padOctave}` : padOctave}
+              </button>
+
+              <MidiMappable
+                controlId="pad:octaveUp"
+                label="Pad Contínuo · + Oitava"
+                kind="trigger"
+                className="flex-1"
+                badgeClassName="-top-1.5 -right-1"
+              >
+                <button
+                  type="button"
+                  disabled={padOctave >= 3}
+                  onClick={() => {
+                    const nextOct = Math.min(3, padOctave + 1);
+                    const next = { ...pads, octave: nextOct };
+                    syncAudioPad(next);
+                    onUpdate(next);
+                  }}
+                  className="w-full py-1.5 px-2 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700/80 text-slate-200 hover:text-white text-[11px] font-mono font-bold transition-colors cursor-pointer"
+                  title="Subir 1 oitava (mais agudo)"
+                >
+                  + Oitava
+                </button>
+              </MidiMappable>
             </div>
 
             <div className="p-3 space-y-2.5 bg-slate-900/50 text-[11px] font-mono flex-1 flex flex-col justify-between">

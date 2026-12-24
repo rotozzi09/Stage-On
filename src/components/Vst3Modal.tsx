@@ -167,7 +167,7 @@ export const Vst3Modal: React.FC<Vst3ModalProps> = ({
         className="hidden"
       />
 
-      <div className="bg-[#081224] border border-emerald-400/35 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
+      <div data-theme-surface="vst3" className="bg-[#081224] border border-emerald-400/35 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-[#050b16] border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">

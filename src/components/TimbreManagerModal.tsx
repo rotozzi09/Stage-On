@@ -1,5 +1,5 @@
 import React from 'react';
-import { Folder, FolderPlus, Trash2, X, Music } from 'lucide-react';
+import { FilePlus, Folder, FolderPlus, Trash2, X, Music } from 'lucide-react';
 import {
   TIMBRE_CATEGORIES,
   TimbreCategoryId,
@@ -11,6 +11,7 @@ interface TimbreManagerModalProps {
   onClose: () => void;
   folders: TimbreFolder[];
   onAddFolder: (categoryId: TimbreCategoryId) => void;
+  onAddFiles: (categoryId: TimbreCategoryId) => void;
   onRemoveFolder: (folderId: string) => void;
 }
 
@@ -19,13 +20,14 @@ export const TimbreManagerModal: React.FC<TimbreManagerModalProps> = ({
   onClose,
   folders,
   onAddFolder,
+  onAddFiles,
   onRemoveFolder,
 }) => {
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#070f1e]/95 border border-white/[0.12] rounded-2xl w-full max-w-3xl max-h-[85vh] overflow-hidden shadow-2xl flex flex-col">
+      <div data-theme-surface="timbre-manager" className="bg-[#070f1e]/95 border border-white/[0.12] rounded-2xl w-full max-w-3xl max-h-[85vh] overflow-hidden shadow-2xl flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-[#091428]/90 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
@@ -65,13 +67,22 @@ export const TimbreManagerModal: React.FC<TimbreManagerModalProps> = ({
                     </span>
                   </div>
 
-                  <button
-                    onClick={() => onAddFolder(category.id)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 text-xs font-medium transition-colors shrink-0"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    <span>Adicionar pasta</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => onAddFiles(category.id)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 text-xs font-medium transition-colors shrink-0 cursor-pointer"
+                    >
+                      <FilePlus className="w-3.5 h-3.5" />
+                      <span>Adicionar timbre</span>
+                    </button>
+                    <button
+                      onClick={() => onAddFolder(category.id)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-300 text-xs font-medium transition-colors shrink-0 cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>Adicionar pasta</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Folder list */}

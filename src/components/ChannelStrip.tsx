@@ -1,6 +1,7 @@
-import React, { useRef, useEffect } from 'react';
-import { Plus } from 'lucide-react';
-import { ChannelState, KnobTarget } from '../types';
+import React, { useRef, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Plus, ChevronUp, ChevronDown, Check } from 'lucide-react';
+import { ChannelState, KnobTarget, TimbreFileEntry } from '../types';
 import { FxFocusIcon } from './Icons';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
@@ -145,6 +146,9 @@ interface ChannelStripProps {
   channel: ChannelState;
   isAudible?: boolean;
   masterMuted?: boolean;
+  availableTimbres?: TimbreFileEntry[];
+  onSelectTimbre?: (channelId: string, entry: TimbreFileEntry) => void;
+  onStepTimbre?: (channelId: string, direction: -1 | 1) => void;
   onUpdate: (updated: ChannelState) => void;
   onSelectFx: (channelId: string) => void;
   onOpenTimbrePicker: (channelId: string) => void;
@@ -157,6 +161,9 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
   channel,
   isAudible = channel.power && !channel.mute,
   masterMuted = false,
+  availableTimbres = [],
+  onSelectTimbre,
+  onStepTimbre,
   onUpdate,
   onSelectFx,
   onOpenTimbrePicker,
@@ -174,6 +181,63 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
   const meterRRef = useRef<HTMLDivElement>(null);
   const draggingFaderRef = useRef(false);
   const draggingKnobRef = useRef<{ startY: number; startNorm: number } | null>(null);
+
+  const nameBtnRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [isTimbreMenuOpen, setIsTimbreMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({
+    top: 0,
+    left: 0,
+    width: 210,
+  });
+
+  useEffect(() => {
+    if (!effectivePower || availableTimbres.length === 0) {
+      setIsTimbreMenuOpen(false);
+    }
+  }, [effectivePower, availableTimbres.length]);
+
+  useEffect(() => {
+    if (!isTimbreMenuOpen) return;
+
+    const updatePos = () => {
+      const btn = nameBtnRef.current;
+      if (!btn) return;
+      const r = btn.getBoundingClientRect();
+      const width = Math.min(260, Math.max(196, r.width + 34));
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      const estimatedMaxH = Math.min(availableTimbres.length, 10) * 28 + 30;
+      const top =
+        r.bottom + 4 + estimatedMaxH > window.innerHeight - 8
+          ? Math.max(8, r.top - estimatedMaxH - 4)
+          : r.bottom + 4;
+      setMenuPos({ top, left, width });
+    };
+
+    updatePos();
+
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (nameBtnRef.current?.contains(target) || dropdownRef.current?.contains(target)) {
+        return;
+      }
+      setIsTimbreMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsTimbreMenuOpen(false);
+    };
+
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+    };
+  }, [isTimbreMenuOpen, availableTimbres.length]);
 
   const knobTarget: KnobTarget = channel.knobTarget || 'reverb';
 
@@ -295,6 +359,8 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         feedback: channel.fxChain.delay.feedback,
         dryWet: channel.fxChain.delay.dryWet,
         pingPong: channel.fxChain.delay.pingPong,
+        filter: channel.fxChain.delay.filter,
+        analog: channel.fxChain.delay.analog,
       },
       mod2: {
         enabled: channel.fxChain.mod2.enabled,
@@ -543,22 +609,98 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               const isDefaultEmpty =
                 channel.presetName === 'Vazio' && (!channel.name.trim() || channel.name.trim() === channelLetter);
               const topDisplayName = isDefaultEmpty ? 'Vazio' : channel.name;
+              const canOpenList = effectivePower && availableTimbres.length > 0;
+              const showStepArrows = availableTimbres.length > 0 || midiLearnActive;
+
               return (
                 <div className={`min-w-0 flex-1 select-none ${!effectivePower ? 'opacity-60' : ''}`}>
-                  <div
-                    className={`w-full leading-tight truncate text-[13.5px] font-semibold tracking-wide pb-0.5 ${
-                      isDefaultEmpty ? 'text-slate-400' : 'text-white'
-                    }`}
-                    style={{
-                      textShadow: '0 1px 4px rgba(0,0,0,0.9)',
-                    }}
-                    title={topDisplayName}
-                  >
-                    {topDisplayName}
-                  </div>
+                  {canOpenList ? (
+                    <button
+                      ref={nameBtnRef}
+                      type="button"
+                      onClick={() => setIsTimbreMenuOpen((v) => !v)}
+                      className="group w-full flex items-center gap-1 text-left leading-tight pb-0.5 cursor-pointer rounded focus:outline-none"
+                      title={`${topDisplayName} — clique para escolher entre ${availableTimbres.length} ${
+                        availableTimbres.length === 1 ? 'timbre carregado' : 'timbres carregados'
+                      }`}
+                    >
+                      <span
+                        className={`truncate text-[13.5px] font-semibold tracking-wide group-hover:underline decoration-white/50 ${
+                          isDefaultEmpty ? 'text-slate-300' : 'text-white'
+                        }`}
+                        style={{
+                          textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+                        }}
+                      >
+                        {topDisplayName}
+                      </span>
+                      <ChevronDown
+                        className={`w-3 h-3 shrink-0 text-white/70 transition-transform ${
+                          isTimbreMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  ) : (
+                    <div
+                      className={`w-full leading-tight truncate text-[13.5px] font-semibold tracking-wide pb-0.5 ${
+                        isDefaultEmpty ? 'text-slate-400' : 'text-white'
+                      }`}
+                      style={{
+                        textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+                      }}
+                      title={topDisplayName}
+                    >
+                      {topDisplayName}
+                    </div>
+                  )}
+
                   {channel.presetName !== 'Vazio' && (
                     <div className="text-[11px] font-medium text-slate-300/90 leading-snug truncate drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
                       {channel.presetName}
+                    </div>
+                  )}
+
+                  {showStepArrows && (
+                    <div className="flex flex-col items-start gap-[2px] mt-1 -ml-1.5">
+                      <MidiMappable
+                        controlId={`ch:${channel.id}:timbrePrev`}
+                        label={`${channelLetter || channel.id} · Timbre Anterior`}
+                        kind="trigger"
+                        badgeClassName="-top-1 -right-4"
+                      >
+                        <button
+                          type="button"
+                          disabled={(!effectivePower || availableTimbres.length === 0) && !midiLearnActive}
+                          onClick={() => {
+                            if (!effectivePower || availableTimbres.length === 0) return;
+                            onStepTimbre?.(channel.id, -1);
+                          }}
+                          className="timbre-step-btn h-[14px] w-[18px] rounded-[4px] flex items-center justify-center bg-black/45 hover:bg-black/75 border border-white/20 text-white/85 hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                          title="Timbre anterior da pasta"
+                        >
+                          <ChevronUp className="w-2.5 h-2.5 stroke-[1.9]" />
+                        </button>
+                      </MidiMappable>
+
+                      <MidiMappable
+                        controlId={`ch:${channel.id}:timbreNext`}
+                        label={`${channelLetter || channel.id} · Próximo Timbre`}
+                        kind="trigger"
+                        badgeClassName="-bottom-1 -right-4"
+                      >
+                        <button
+                          type="button"
+                          disabled={(!effectivePower || availableTimbres.length === 0) && !midiLearnActive}
+                          onClick={() => {
+                            if (!effectivePower || availableTimbres.length === 0) return;
+                            onStepTimbre?.(channel.id, 1);
+                          }}
+                          className="timbre-step-btn h-[14px] w-[18px] rounded-[4px] flex items-center justify-center bg-black/45 hover:bg-black/75 border border-white/20 text-white/85 hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                          title="Próximo timbre da pasta"
+                        >
+                          <ChevronDown className="w-2.5 h-2.5 stroke-[1.9]" />
+                        </button>
+                      </MidiMappable>
                     </div>
                   )}
                 </div>
@@ -1083,6 +1225,60 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           )}
         </button>
       </div>
+
+      {/* Quick Timbre List Portal (shows up to 10 items, scrollbar if > 10) */}
+      {isTimbreMenuOpen &&
+        availableTimbres.length > 0 &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            data-theme-surface="timbre-dropdown"
+            style={{
+              position: 'fixed',
+              top: menuPos.top,
+              left: menuPos.left,
+              width: menuPos.width,
+              zIndex: 80,
+            }}
+            className="rounded-xl bg-[#071122]/95 border border-white/[0.16] shadow-[0_16px_42px_rgba(0,0,0,0.8)] backdrop-blur-xl overflow-hidden select-none"
+          >
+            <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.08] bg-[#040914]/90 text-[10px] font-mono text-slate-400">
+              <span>TIMBRES DA PASTA</span>
+              <span className="text-cyan-300 font-bold">{availableTimbres.length}</span>
+            </div>
+            <div className="max-h-[280px] overflow-y-auto fluid-scroll py-1">
+              {availableTimbres.map((entry) => {
+                const isSelected =
+                  (channel.engineParams.timbreId && entry.id === channel.engineParams.timbreId) ||
+                  (channel.engineParams.sampleFile && entry.fileName === channel.engineParams.sampleFile);
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTimbre?.(channel.id, entry);
+                      setIsTimbreMenuOpen(false);
+                    }}
+                    className={`w-full h-[28px] px-2.5 flex items-center justify-between gap-2 text-left text-[11.5px] transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-cyan-500/20 text-white font-semibold'
+                        : 'text-slate-200 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    <span className="truncate">{entry.name}</span>
+                    {isSelected && (
+                      <Check
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: accent.primary }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

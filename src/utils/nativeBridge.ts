@@ -345,3 +345,59 @@ export async function nativeRestorePluginRack(json: string): Promise<{ ok: boole
     return { ok: false };
   }
 }
+
+export interface NativeMidiInputInfo {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export interface NativeAudioState {
+  isStandalone?: boolean;
+  ok?: boolean;
+  error?: string;
+  deviceType?: string;
+  deviceTypes?: string[];
+  outputDeviceName?: string;
+  outputDevices?: string[];
+  inputDeviceName?: string;
+  sampleRate?: number;
+  sampleRates?: number[];
+  bufferSize?: number;
+  bufferSizes?: number[];
+  midiInputs?: NativeMidiInputInfo[];
+}
+
+export async function nativeGetAudioState(): Promise<NativeAudioState | null> {
+  if (!isNativeJuce()) return null;
+  const raw = await callNative<string>('stageon_getAudioState');
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    return JSON.parse(raw) as NativeAudioState;
+  } catch {
+    return null;
+  }
+}
+
+export async function nativeSetAudioSettings(payload: {
+  deviceType?: string;
+  outputDeviceName?: string;
+  sampleRate?: number;
+  bufferSize?: number;
+  midiDeviceId?: string;
+}): Promise<NativeAudioState | null> {
+  if (!isNativeJuce()) return null;
+  const raw = await callNative<string>('stageon_setAudioSettings', JSON.stringify(payload));
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    return JSON.parse(raw) as NativeAudioState;
+  } catch {
+    return null;
+  }
+}
+
+export async function nativeOpenAudioSettings(): Promise<boolean> {
+  if (!isNativeJuce()) return false;
+  return Boolean(await callNative<boolean>('stageon_openAudioSettings'));
+}
+
