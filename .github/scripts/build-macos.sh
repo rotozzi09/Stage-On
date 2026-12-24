@@ -11,10 +11,10 @@ build_arch() {
   local EXTRA_ARGS=()
 
   if [ -d "build-mac-x86_64/_deps/juce-src" ]; then
-    EXTRA_ARGS+=(
-      "-DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/build-mac-x86_64/_deps/juce-src"
-      "-DFETCHCONTENT_SOURCE_DIR_STB=$PWD/build-mac-x86_64/_deps/stb-src"
-    )
+    EXTRA_ARGS+=("-DFETCHCONTENT_SOURCE_DIR_JUCE=$PWD/build-mac-x86_64/_deps/juce-src")
+  fi
+  if [ -d "build-mac-x86_64/_deps/stb-src" ]; then
+    EXTRA_ARGS+=("-DFETCHCONTENT_SOURCE_DIR_STB=$PWD/build-mac-x86_64/_deps/stb-src")
   fi
 
   echo "=== Configuring macOS ${LABEL} (${ARCH}) ==="
@@ -25,7 +25,7 @@ build_arch() {
     -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
     -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
     -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Manual \
-    "${EXTRA_ARGS[@]}"
+    ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
   echo "=== Building macOS ${LABEL} (${ARCH}) Release ==="
   cmake --build "$BUILD_DIR" --config Release --target StageOn_Standalone StageOn_VST3 --parallel 4
@@ -38,6 +38,7 @@ build_arch() {
 
   xattr -cr "$OUT_DIR" || true
   for bundle in "$OUT_DIR"/app/*.app "$OUT_DIR"/vst3/*.vst3; do
+    [ -e "$bundle" ] || continue
     codesign --force --deep --sign - "$bundle"
   done
 
