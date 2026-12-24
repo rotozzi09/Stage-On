@@ -75,59 +75,19 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
   const chLabel = channel.name;
 
   return (
-    <div className="fixed left-4 right-4 bottom-4 z-40 h-[278px] rounded-2xl bg-[#070f1e]/95 border border-white/[0.14] backdrop-blur-2xl shadow-[0_-12px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none">
+    <div className="fixed left-4 right-4 bottom-4 z-40 h-[314px] rounded-2xl bg-[#070f1e]/95 border border-white/[0.14] backdrop-blur-2xl shadow-[0_-12px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none">
       {/* Drawer Header */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-2.5 bg-[#091428]/90 border-b border-white/[0.08] shrink-0">
-        <div className="flex items-center gap-3 min-w-0 overflow-hidden">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 py-2.5 bg-[#091428]/90 border-b border-white/[0.06] shrink-0">
+        <div className="flex items-center gap-2 min-w-0 overflow-hidden">
           <span className="text-xs font-semibold text-white tracking-wide truncate">
             {channel.name}
           </span>
           <span className="text-[11px] text-slate-400 shrink-0">·</span>
           <span className="text-[11px] text-cyan-300 truncate">{channel.presetName}</span>
-          <MidiMappable
-            controlId={`${chPrefix}:enabled`}
-            label={`${chLabel} · FX Global`}
-            kind="toggle"
-            className="ml-1 shrink-0"
-            badgeClassName="-top-2 -right-2"
-          >
-            <button
-              onClick={() => updateFx({ ...fx, enabled: !fx.enabled })}
-              className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                fx.enabled
-                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40'
-                  : 'bg-white/[0.04] text-slate-400 border-white/[0.08]'
-              }`}
-            >
-              {fx.enabled ? 'FX ON' : 'BYPASS'}
-            </button>
-          </MidiMappable>
-          {presetState && presetState.availablePresets.length > 0 && (
-            <select
-              aria-label="Selecionar Bank e Preset SoundFont"
-              value={`${presetState.bank}:${presetState.preset}`}
-              onChange={(e) => {
-                const [bStr, pStr] = e.target.value.split(':');
-                const b = Number(bStr);
-                const p = Number(pStr);
-                if (Number.isFinite(b) && Number.isFinite(p)) {
-                  audioEngine.selectChannelPreset(channel.id, b, p);
-                }
-              }}
-              className="max-w-[170px] px-2 py-0.5 rounded-md bg-[#0a162a] border border-cyan-400/35 text-[10px] text-cyan-200 focus:outline-none focus:border-cyan-300 truncate shrink-0"
-              title={presetState.bankName || 'Selecionar Bank / Preset'}
-            >
-              {presetState.availablePresets.map((p) => (
-                <option key={`${p.bank}:${p.preset}`} value={`${p.bank}:${p.preset}`}>
-                  B{String(p.bank).padStart(3, '0')} P{String(p.preset).padStart(3, '0')} · {p.name}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
 
         {/* Fixed Center Channel Switcher: S T A G E O N */}
-        <div className="flex items-center justify-center gap-2.5 sm:gap-3 shrink-0 justify-self-center">
+        <div className="flex items-center justify-center gap-2 sm:gap-3 shrink-0 justify-self-center">
           {channels.map((ch, idx) => {
             const meta = CHANNEL_SELECTOR_STYLE[ch.id] || {
               letter: `${idx + 1}`,
@@ -145,7 +105,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
                   if (!isEnabled) return;
                   onSelectChannel(ch.id);
                 }}
-                className={`w-[36px] h-[32px] rounded-[8px] text-[13px] font-bold tracking-wider border flex items-center justify-center transition-colors shrink-0 ${
+                className={`w-[34px] h-[30px] sm:w-[36px] sm:h-[32px] rounded-[8px] text-[13px] font-bold tracking-wider border flex items-center justify-center transition-colors shrink-0 ${
                   !isEnabled
                     ? 'bg-white/[0.02] text-slate-600 border-white/[0.06] opacity-45 cursor-not-allowed'
                     : isSelected
@@ -202,7 +162,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
             </select>
           </label>
 
-          <div className="px-3 py-1 text-xs font-medium rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-400/35 flex items-center gap-1.5">
+          <div className="hidden sm:flex px-3 py-1 text-xs font-medium rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-400/35 items-center gap-1.5">
             <FxFocusIcon className="w-3.5 h-3.5" />
             <span>Layer FX</span>
           </div>
@@ -217,9 +177,108 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
         </div>
       </div>
 
+      {/* Dedicated Routing & Effect VST3 Sub-bar (never clipped on narrow screens) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-1.5 bg-[#060e1d]/95 border-b border-white/[0.08] shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <MidiMappable
+            controlId={`${chPrefix}:enabled`}
+            label={`${chLabel} · FX Global`}
+            kind="toggle"
+            className="shrink-0"
+            badgeClassName="-top-2 -right-2"
+          >
+            <button
+              type="button"
+              onClick={() => updateFx({ ...fx, enabled: !fx.enabled })}
+              className={`px-2.5 py-1 rounded-md text-[10.5px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                fx.enabled
+                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/45'
+                  : 'bg-white/[0.04] text-slate-400 border-white/[0.1] hover:text-white'
+              }`}
+            >
+              {fx.enabled ? 'FX ON' : 'FX BYPASS'}
+            </button>
+          </MidiMappable>
+
+          <MidiMappable
+            controlId={`ch:${channel.id}:vst3Enabled`}
+            label={`${chLabel} · Effect VST3/AU`}
+            kind="toggle"
+            className="shrink-0"
+            badgeClassName="-top-2 -right-2"
+          >
+            <button
+              type="button"
+              onClick={() => onUpdateChannel({ ...channel, vst3Enabled: !(channel.vst3Enabled ?? false) })}
+              className={`px-3 py-1 rounded-md text-[10.5px] font-bold tracking-wide border transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                channel.vst3Enabled
+                  ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/70 shadow-[0_0_12px_rgba(52,211,153,0.32)]'
+                  : 'bg-white/[0.06] text-slate-200 border-white/[0.18] hover:text-emerald-200 hover:border-emerald-400/50 hover:bg-emerald-500/10'
+              }`}
+              title="Envia este canal pelos plugins VST3 / AU carregados no rack (ex.: Strymon BigSky)"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  channel.vst3Enabled ? 'bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.9)]' : 'bg-slate-500'
+                }`}
+              />
+              <span>{channel.vst3Enabled ? 'EFFECT VST3 ON' : 'EFFECT VST3'}</span>
+            </button>
+          </MidiMappable>
+
+          {channel.vst3Enabled ? (
+            <div className="flex items-center gap-2 ml-1">
+              <span className="text-[10px] font-mono font-semibold text-emerald-300/90">SEND</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={channel.vst3Send ?? 1}
+                onChange={(e) =>
+                  onUpdateChannel({ ...channel, vst3Send: Number(e.target.value) })
+                }
+                className="w-24 accent-emerald-400 cursor-pointer"
+                title="Nivel de envio deste canal para o rack VST3 / AU"
+              />
+              <span className="text-[10px] font-mono tabular-nums text-emerald-200 w-8 text-right">
+                {Math.round((channel.vst3Send ?? 1) * 100)}%
+              </span>
+            </div>
+          ) : (
+            <span className="hidden md:inline text-[10.5px] text-slate-400">
+              Ative para enviar apenas este canal aos plugins VST3 / AU
+            </span>
+          )}
+        </div>
+
+        {presetState && presetState.availablePresets.length > 0 && (
+          <select
+            aria-label="Selecionar Bank e Preset SoundFont"
+            value={`${presetState.bank}:${presetState.preset}`}
+            onChange={(e) => {
+              const [bStr, pStr] = e.target.value.split(':');
+              const b = Number(bStr);
+              const p = Number(pStr);
+              if (Number.isFinite(b) && Number.isFinite(p)) {
+                audioEngine.selectChannelPreset(channel.id, b, p);
+              }
+            }}
+            className="max-w-[240px] px-2.5 py-1 rounded-md bg-[#0a162a] border border-cyan-400/35 text-[10.5px] text-cyan-200 focus:outline-none focus:border-cyan-300 truncate shrink-0"
+            title={presetState.bankName || 'Selecionar Bank / Preset'}
+          >
+            {presetState.availablePresets.map((p) => (
+              <option key={`${p.bank}:${p.preset}`} value={`${p.bank}:${p.preset}`}>
+                B{String(p.bank).padStart(3, '0')} P{String(p.preset).padStart(3, '0')} · {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
       {/* Drawer Content */}
       <div className="flex-1 overflow-y-auto fluid-scroll p-3.5 text-slate-200 text-xs font-mono">
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 h-full">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {/* 01. MOD 1 */}
           <div className="bg-[#0a162a]/85 p-3 rounded-xl border border-white/[0.08] flex flex-col justify-between gap-2">
             <div className="space-y-2">
@@ -678,6 +737,120 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
                   />
                   <span>Bright</span>
                 </label>
+              </MidiMappable>
+            </div>
+          </div>
+
+          {/* 07. MAGIC FX 1 (Pulse) */}
+          <div className="bg-[#0a162a]/85 p-3 rounded-xl border border-amber-400/20 flex flex-col justify-between gap-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-amber-300 text-[11px]">07. MAGIC FX 1</span>
+                <MidiMappable
+                  controlId={`${chPrefix}:magic1:enabled`}
+                  label={`${chLabel} · MAGIC FX 1 On/Off`}
+                  kind="toggle"
+                  badgeClassName="-top-2 -right-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFx({
+                        ...fx,
+                        magic1: {
+                          enabled: !(fx.magic1?.enabled ?? true),
+                          amount: fx.magic1?.amount ?? 0,
+                        },
+                      })
+                    }
+                    className={`px-1.5 min-w-[34px] h-[22px] rounded-md text-[9.5px] font-bold tracking-wider border transition-all shrink-0 cursor-pointer flex items-center justify-center ${
+                      (fx.magic1?.enabled ?? true)
+                        ? 'bg-amber-400 text-slate-950 border-white/55 shadow-[0_0_10px_rgba(251,191,36,0.35)]'
+                        : 'bg-black/75 text-slate-300 border-white/25 hover:text-white hover:border-white/45'
+                    }`}
+                  >
+                    {(fx.magic1?.enabled ?? true) ? 'ON' : 'OFF'}
+                  </button>
+                </MidiMappable>
+              </div>
+              <p className="text-[10px] text-slate-400 leading-snug">Pulse acelerado (1.5–14 Hz) + pan estéreo</p>
+            </div>
+            <div className="flex justify-center pt-1">
+              <MidiMappable
+                controlId={`${chPrefix}:magic1:amount`}
+                label={`${chLabel} · MAGIC FX 1 Amount`}
+                kind="continuous"
+                className="flex justify-center py-0.5"
+              >
+                <FxKnob
+                  label="Pulse"
+                  valueDisplay={`${Math.round((fx.magic1?.amount ?? 0) * 100)}%`}
+                  norm={fx.magic1?.amount ?? 0}
+                  defaultNorm={0}
+                  onChangeNorm={(val) =>
+                    updateFx({
+                      ...fx,
+                      magic1: { enabled: val > 0 ? true : (fx.magic1?.enabled ?? true), amount: val },
+                    })
+                  }
+                />
+              </MidiMappable>
+            </div>
+          </div>
+
+          {/* 08. MAGIC FX 2 (Speed / Arp) */}
+          <div className="bg-[#0a162a]/85 p-3 rounded-xl border border-amber-400/20 flex flex-col justify-between gap-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-amber-300 text-[11px]">08. MAGIC FX 2</span>
+                <MidiMappable
+                  controlId={`${chPrefix}:magic2:enabled`}
+                  label={`${chLabel} · MAGIC FX 2 On/Off`}
+                  kind="toggle"
+                  badgeClassName="-top-2 -right-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFx({
+                        ...fx,
+                        magic2: {
+                          enabled: !(fx.magic2?.enabled ?? true),
+                          amount: fx.magic2?.amount ?? 0,
+                        },
+                      })
+                    }
+                    className={`px-1.5 min-w-[34px] h-[22px] rounded-md text-[9.5px] font-bold tracking-wider border transition-all shrink-0 cursor-pointer flex items-center justify-center ${
+                      (fx.magic2?.enabled ?? true)
+                        ? 'bg-amber-400 text-slate-950 border-white/55 shadow-[0_0_10px_rgba(251,191,36,0.35)]'
+                        : 'bg-black/75 text-slate-300 border-white/25 hover:text-white hover:border-white/45'
+                    }`}
+                  >
+                    {(fx.magic2?.enabled ?? true) ? 'ON' : 'OFF'}
+                  </button>
+                </MidiMappable>
+              </div>
+              <p className="text-[10px] text-slate-400 leading-snug">Speed / Arp shimmer (0, +7, +12 st)</p>
+            </div>
+            <div className="flex justify-center pt-1">
+              <MidiMappable
+                controlId={`${chPrefix}:magic2:amount`}
+                label={`${chLabel} · MAGIC FX 2 Amount`}
+                kind="continuous"
+                className="flex justify-center py-0.5"
+              >
+                <FxKnob
+                  label="Speed/Arp"
+                  valueDisplay={`${Math.round((fx.magic2?.amount ?? 0) * 100)}%`}
+                  norm={fx.magic2?.amount ?? 0}
+                  defaultNorm={0}
+                  onChangeNorm={(val) =>
+                    updateFx({
+                      ...fx,
+                      magic2: { enabled: val > 0 ? true : (fx.magic2?.enabled ?? true), amount: val },
+                    })
+                  }
+                />
               </MidiMappable>
             </div>
           </div>

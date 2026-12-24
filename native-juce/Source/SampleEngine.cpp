@@ -412,9 +412,20 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
         bus.delayR.setMaximumDelayInSamples(maxDelay);
 
         bus.scratch.setSize(2, currentBlockSize, false, true, true);
+        const int magicBufLen = std::max(8192, static_cast<int>(currentSampleRate * 0.75));
+        bus.magic2Buf.setSize(2, magicBufLen, false, true, true);
+        bus.magic2WritePos = 0;
+        bus.magic1Phase = 0.0;
+        bus.magic2StepPhase = 0.0;
+        bus.magic2GrainPhase = 0.0;
+        bus.magic2StepIndex = 0;
+        bus.magic1LpL = 0.0f;
+        bus.magic1LpR = 0.0f;
         bus.chorusWasActive = false;
         bus.reverbWasActive = false;
         bus.delayWasActive = false;
+        bus.magic1WasActive = false;
+        bus.magic2WasActive = false;
         applyChannelDspParams(i);
     }
 
@@ -425,6 +436,20 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
     padScratch.setSize(2, currentBlockSize, false, true, true);
 
     drumScratch.setSize(2, currentBlockSize, false, true, true);
+    fxBusScratch.setSize(2, currentBlockSize, false, true, true);
+    pluginHost.prepare(currentSampleRate, currentBlockSize);
+
+    juce::dsp::ProcessSpec monoSpec;
+    monoSpec.sampleRate = currentSampleRate;
+    monoSpec.maximumBlockSize = static_cast<juce::uint32>(currentBlockSize);
+    monoSpec.numChannels = 1;
+    masterLowL.prepare(monoSpec);
+    masterLowR.prepare(monoSpec);
+    masterMidL.prepare(monoSpec);
+    masterMidR.prepare(monoSpec);
+    masterHighL.prepare(monoSpec);
+    masterHighR.prepare(monoSpec);
+    updateMasterEqCoeffs();
 
     masterLimiter.prepare(stereoSpec);
     masterLimiter.setThreshold(-1.5f);
@@ -442,11 +467,32 @@ void SampleEngine::release()
         bus.reverb.reset();
         bus.delayL.reset();
         bus.delayR.reset();
+        bus.magic2Buf.clear();
+        bus.magic2WritePos = 0;
+        bus.magic1Phase = 0.0;
+        bus.magic2StepPhase = 0.0;
+        bus.magic2GrainPhase = 0.0;
+        bus.magic2StepIndex = 0;
+        bus.magic1LpL = 0.0f;
+        bus.magic1LpR = 0.0f;
         bus.chorusWasActive = false;
         bus.reverbWasActive = false;
         bus.delayWasActive = false;
+        bus.magic1WasActive = false;
+        bus.magic2WasActive = false;
+        bus.sustainDown = false;
+        bus.expressionGain = 1.0f;
+        bus.modWheel = 0.0f;
+        bus.pitchBendRatio = 1.0f;
     }
     padFilter.reset();
+    masterLowL.reset();
+    masterLowR.reset();
+    masterMidL.reset();
+    masterMidR.reset();
+    masterHighL.reset();
+    masterHighR.reset();
+    pluginHost.release();
     masterLimiter.reset();
 }
 
@@ -471,9 +517,19 @@ void SampleEngine::clearChannelAudio(int channelIndex)
         bus.delayL.reset();
         bus.delayR.reset();
         bus.chorus.reset();
+        bus.magic2Buf.clear();
+        bus.magic2WritePos = 0;
+        bus.magic1Phase = 0.0;
+        bus.magic2StepPhase = 0.0;
+        bus.magic2GrainPhase = 0.0;
+        bus.magic2StepIndex = 0;
+        bus.magic1LpL = 0.0f;
+        bus.magic1LpR = 0.0f;
         bus.chorusWasActive = false;
         bus.reverbWasActive = false;
         bus.delayWasActive = false;
+        bus.magic1WasActive = false;
+        bus.magic2WasActive = false;
     }
     oldInst.reset();
 }
@@ -611,6 +667,28 @@ void SampleEngine::applyChannelDspParams(int ch)
         bus.delayR.reset();
     }
     bus.delayWasActive = delayActive;
+
+    const float magic1Amt = cfg.fxEnabled ? std::clamp(cfg.magic1Amount, 0.0f, 1.0f) : 0.0f;
+    const bool magic1Active = magic1Amt > 0.001f;
+    if (bus.magic1WasActive && !magic1Active)
+    {
+        bus.magic1Phase = 0.0;
+        bus.magic1LpL = 0.0f;
+        bus.magic1LpR = 0.0f;
+    }
+    bus.magic1WasActive = magic1Active;
+
+    const float magic2Amt = cfg.fxEnabled ? std::clamp(cfg.magic2Amount, 0.0f, 1.0f) : 0.0f;
+    const bool magic2Active = magic2Amt > 0.001f;
+    if (bus.magic2WasActive && !magic2Active)
+    {
+        bus.magic2Buf.clear();
+        bus.magic2WritePos = 0;
+        bus.magic2StepPhase = 0.0;
+        bus.magic2GrainPhase = 0.0;
+        bus.magic2StepIndex = 0;
+    }
+    bus.magic2WasActive = magic2Active;
 }
 
 void SampleEngine::setMasterVolume(float volume)
@@ -623,9 +701,145 @@ void SampleEngine::setMasterMuted(bool muted)
     masterMuted.store(muted, std::memory_order_relaxed);
 }
 
+void SampleEngine::updateMasterEqCoeffs()
+{
+    const float sr = static_cast<float>(currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
+    const float lowGain = juce::Decibels::decibelsToGain(std::clamp(masterEqLowDb.load(std::memory_order_relaxed), -12.0f, 12.0f));
+    const float midGain = juce::Decibels::decibelsToGain(std::clamp(masterEqMidDb.load(std::memory_order_relaxed), -12.0f, 12.0f));
+    const float highGain = juce::Decibels::decibelsToGain(std::clamp(masterEqHighDb.load(std::memory_order_relaxed), -12.0f, 12.0f));
+
+    auto lowCoeffs = juce::dsp::IIR::Coefficients<float>::makeLowShelf(sr, 160.0f, 0.707f, lowGain);
+    auto midCoeffs = juce::dsp::IIR::Coefficients<float>::makePeakFilter(sr, 1000.0f, 0.85f, midGain);
+    auto highCoeffs = juce::dsp::IIR::Coefficients<float>::makeHighShelf(sr, 5500.0f, 0.707f, highGain);
+
+    masterLowL.coefficients = lowCoeffs;
+    masterLowR.coefficients = lowCoeffs;
+    masterMidL.coefficients = midCoeffs;
+    masterMidR.coefficients = midCoeffs;
+    masterHighL.coefficients = highCoeffs;
+    masterHighR.coefficients = highCoeffs;
+    masterEqDirty.store(false, std::memory_order_relaxed);
+}
+
+void SampleEngine::setMasterEq(float lowDb, float midDb, float highDb)
+{
+    masterEqLowDb.store(std::clamp(lowDb, -12.0f, 12.0f), std::memory_order_relaxed);
+    masterEqMidDb.store(std::clamp(midDb, -12.0f, 12.0f), std::memory_order_relaxed);
+    masterEqHighDb.store(std::clamp(highDb, -12.0f, 12.0f), std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType lock(stateLock);
+    updateMasterEqCoeffs();
+}
+
+void SampleEngine::setGlobalBpm(float bpm)
+{
+    globalBpm.store(std::clamp(bpm, 40.0f, 240.0f), std::memory_order_relaxed);
+}
+
 void SampleEngine::setDrumVolume(float volume)
 {
     drumVolume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void SampleEngine::setMidiControllerForChannel(int channelIndex, int ccNumber, float value01)
+{
+    if (channelIndex < 0 || channelIndex >= kNumChannels)
+        return;
+    const float val = std::clamp(value01, 0.0f, 1.0f);
+    const juce::SpinLock::ScopedLockType lock(stateLock);
+    auto& bus = channelBuses[static_cast<size_t>(channelIndex)];
+
+    if (ccNumber == 64)
+    {
+        const bool down = val >= 0.5f;
+        const bool wasDown = bus.sustainDown;
+        bus.sustainDown = down;
+        if (wasDown && !down)
+        {
+            for (auto& v : voices)
+            {
+                if (v.active && !v.isDrum && v.channelIndex == channelIndex && v.sustainedByPedal)
+                {
+                    v.sustainedByPedal = false;
+                    v.stage = EnvStage::Release;
+                }
+            }
+        }
+    }
+    else if (ccNumber == 11)
+    {
+        bus.expressionGain = val;
+    }
+    else if (ccNumber == 1)
+    {
+        bus.modWheel = val;
+    }
+}
+
+void SampleEngine::setPitchBendForChannel(int channelIndex, float norm01)
+{
+    if (channelIndex < 0 || channelIndex >= kNumChannels)
+        return;
+    const float centered = (std::clamp(norm01, 0.0f, 1.0f) - 0.5f) * 2.0f; // -1..+1
+    const float ratio = static_cast<float>(std::pow(2.0, static_cast<double>(centered * 2.0f) / 12.0));
+    const juce::SpinLock::ScopedLockType lock(stateLock);
+    channelBuses[static_cast<size_t>(channelIndex)].pitchBendRatio = ratio;
+}
+
+void SampleEngine::handleIncomingMidiController(int midiChannel, int ccNumber, int ccValue)
+{
+    // Caller (process) already holds stateLock
+    const float val = std::clamp(static_cast<float>(ccValue) / 127.0f, 0.0f, 1.0f);
+    for (int i = 0; i < kNumChannels; ++i)
+    {
+        const auto& c = configs[static_cast<size_t>(i)];
+        if (!c.power)
+            continue;
+        if (c.midiChannel != 0 && c.midiChannel != midiChannel)
+            continue;
+
+        auto& bus = channelBuses[static_cast<size_t>(i)];
+        if (ccNumber == 64)
+        {
+            const bool down = ccValue >= 64;
+            const bool wasDown = bus.sustainDown;
+            bus.sustainDown = down;
+            if (wasDown && !down)
+            {
+                for (auto& v : voices)
+                {
+                    if (v.active && !v.isDrum && v.channelIndex == i && v.sustainedByPedal)
+                    {
+                        v.sustainedByPedal = false;
+                        v.stage = EnvStage::Release;
+                    }
+                }
+            }
+        }
+        else if (ccNumber == 11)
+        {
+            bus.expressionGain = val;
+        }
+        else if (ccNumber == 1)
+        {
+            bus.modWheel = val;
+        }
+    }
+}
+
+void SampleEngine::handleIncomingPitchBend(int midiChannel, int pitchWheelValue)
+{
+    // Caller (process) already holds stateLock
+    const float centered = (std::clamp(static_cast<float>(pitchWheelValue), 0.0f, 16383.0f) - 8192.0f) / 8192.0f;
+    const float ratio = static_cast<float>(std::pow(2.0, static_cast<double>(centered * 2.0f) / 12.0));
+    for (int i = 0; i < kNumChannels; ++i)
+    {
+        const auto& c = configs[static_cast<size_t>(i)];
+        if (!c.power)
+            continue;
+        if (c.midiChannel != 0 && c.midiChannel != midiChannel)
+            continue;
+        channelBuses[static_cast<size_t>(i)].pitchBendRatio = ratio;
+    }
 }
 
 void SampleEngine::beginPresetTransition()
@@ -725,6 +939,7 @@ void SampleEngine::spawnInstrumentVoices(int channelIndex,
 
         slot->active = true;
         slot->isDrum = false;
+        slot->sustainedByPedal = false;
         slot->channelIndex = channelIndex;
         slot->generation = gen;
         slot->midiNote = midiNoteForOff;
@@ -779,14 +994,23 @@ void SampleEngine::noteOnChannel(int channelIndex, int midiNote, float velocity0
 
 void SampleEngine::noteOffChannel(int channelIndex, int midiNote)
 {
+    if (channelIndex < 0 || channelIndex >= kNumChannels)
+        return;
+
     const juce::SpinLock::ScopedTryLockType lock(stateLock);
     if (!lock.isLocked())
         return;
 
+    const bool sustainHeld = channelBuses[static_cast<size_t>(channelIndex)].sustainDown;
     for (auto& v : voices)
     {
         if (v.active && !v.isDrum && v.channelIndex == channelIndex && v.midiNote == midiNote)
-            v.stage = EnvStage::Release;
+        {
+            if (sustainHeld)
+                v.sustainedByPedal = true;
+            else
+                v.stage = EnvStage::Release;
+        }
     }
 }
 
@@ -831,7 +1055,12 @@ void SampleEngine::handleIncomingMidiNoteOff(int midiChannel, int midiNote)
             continue;
         const auto& c = configs[static_cast<size_t>(v.channelIndex)];
         if (c.midiChannel == 0 || c.midiChannel == midiChannel)
-            v.stage = EnvStage::Release;
+        {
+            if (channelBuses[static_cast<size_t>(v.channelIndex)].sustainDown)
+                v.sustainedByPedal = true;
+            else
+                v.stage = EnvStage::Release;
+        }
     }
 }
 
@@ -879,8 +1108,16 @@ void SampleEngine::panic()
     for (auto& v : voices)
     {
         v.active = false;
+        v.sustainedByPedal = false;
         if (v.asset != nullptr)
             retireAssetRT(v.asset);
+    }
+    for (auto& bus : channelBuses)
+    {
+        bus.sustainDown = false;
+        bus.expressionGain = 1.0f;
+        bus.modWheel = 0.0f;
+        bus.pitchBendRatio = 1.0f;
     }
 }
 
@@ -904,14 +1141,21 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             handleIncomingMidiNoteOn(msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity());
         else if (msg.isNoteOff())
             handleIncomingMidiNoteOff(msg.getChannel(), msg.getNoteNumber());
+        else if (msg.isController())
+            handleIncomingMidiController(msg.getChannel(), msg.getControllerNumber(), msg.getControllerValue());
+        else if (msg.isPitchWheel())
+            handleIncomingPitchBend(msg.getChannel(), msg.getPitchWheelValue());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
         {
             for (auto& v : voices)
             {
                 v.active = false;
+                v.sustainedByPedal = false;
                 if (v.asset != nullptr)
                     retireAssetRT(v.asset);
             }
+            for (auto& bus : channelBuses)
+                bus.sustainDown = false;
         }
     }
 
@@ -919,6 +1163,7 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         bus.scratch.clear();
     drumScratch.clear();
     padScratch.clear();
+    fxBusScratch.clear();
 
     for (auto& v : voices)
     {
@@ -944,6 +1189,12 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         float* dstR = targetBuf.getWritePointer(1);
 
         const float baseGain = v.velocityGain * v.zoneGain;
+        const float chBend = v.isDrum ? 1.0f : channelBuses[static_cast<size_t>(v.channelIndex)].pitchBendRatio;
+        const float chMod = v.isDrum ? 0.0f : channelBuses[static_cast<size_t>(v.channelIndex)].modWheel;
+        const float vibOffset = (chMod > 0.005f)
+            ? static_cast<float>(std::sin(modVibratoPhase * juce::MathConstants<double>::twoPi)) * chMod * 0.02f
+            : 0.0f;
+        const double stepInc = v.increment * static_cast<double>(chBend) * static_cast<double>(1.0f + vibOffset);
 
         for (int s = 0; s < targetLen; ++s)
         {
@@ -970,7 +1221,7 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             dstL[s] += sampleL * g * v.panL;
             dstR[s] += sampleR * g * v.panR;
 
-            v.position += v.increment;
+            v.position += stepInc;
             if (v.loopEnabled && v.stage != EnvStage::Release && v.position >= static_cast<double>(v.loopEnd))
             {
                 const double loopLen = static_cast<double>(std::max(1, v.loopEnd - v.loopStart));
@@ -1041,7 +1292,7 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         float pkL = 0.0f;
         float pkR = 0.0f;
 
-        const float chGain = cfg.volume;
+        const float chGain = cfg.volume * std::clamp(bus.expressionGain, 0.0f, 1.0f);
         const float panAngle = (std::clamp(cfg.pan, -1.0f, 1.0f) + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
         const float gainL = chGain * std::cos(panAngle) * 1.414f;
         const float gainR = chGain * std::sin(panAngle) * 1.414f;
@@ -1074,6 +1325,135 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             bus.chorus.process(chCtx);
         }
 
+        // Magic FX 1: Rhythmic Pulse Acceleration (swell -> gated pulse + subtle stereo pan & warmth)
+        const float magic1Amt = cfg.fxEnabled ? std::clamp(cfg.magic1Amount, 0.0f, 1.0f) : 0.0f;
+        if (magic1Amt > 0.001f)
+        {
+            const double bpmVal = static_cast<double>(std::clamp(globalBpm.load(std::memory_order_relaxed), 40.0f, 240.0f));
+            const double baseHz = bpmVal / 60.0;
+            double pulseHz = 1.5 + static_cast<double>(magic1Amt) * 12.5;
+            if (cfg.magic1Sync)
+            {
+                if (magic1Amt < 0.25f)      pulseHz = baseHz * 1.0; // 1/4
+                else if (magic1Amt < 0.50f) pulseHz = baseHz * 2.0; // 1/8
+                else if (magic1Amt < 0.75f) pulseHz = baseHz * 3.0; // 1/8T
+                else                        pulseHz = baseHz * 4.0; // 1/16
+            }
+            const double phaseInc = pulseHz / currentSampleRate;
+            const float depth = 0.25f + magic1Amt * 0.72f;
+            const float shapeExp = 1.0f + magic1Amt * 2.2f;
+            const float twoPi = juce::MathConstants<float>::twoPi;
+
+            for (int s = 0; s < n; ++s)
+            {
+                const float phL = static_cast<float>(bus.magic1Phase);
+                const float phR = static_cast<float>(bus.magic1Phase + 0.08 * static_cast<double>(magic1Amt));
+                const float lfoL = 0.5f + 0.5f * std::cos(phL * twoPi);
+                const float lfoR = 0.5f + 0.5f * std::cos(phR * twoPi);
+                const float gateL = (1.0f - depth) + depth * std::pow(lfoL, shapeExp);
+                const float gateR = (1.0f - depth) + depth * std::pow(lfoR, shapeExp);
+
+                // Warm lowpass blend in pulse troughs to feel like a real rhythmic filter-pulse
+                const float alpha = 0.14f + 0.78f * gateL;
+                bus.magic1LpL += (chL[s] - bus.magic1LpL) * alpha;
+                bus.magic1LpR += (chR[s] - bus.magic1LpR) * (0.14f + 0.78f * gateR);
+
+                chL[s] = bus.magic1LpL * gateL * (1.0f + magic1Amt * 0.15f);
+                chR[s] = bus.magic1LpR * gateR * (1.0f + magic1Amt * 0.15f);
+
+                bus.magic1Phase += phaseInc;
+                if (bus.magic1Phase >= 1.0)
+                    bus.magic1Phase -= 1.0;
+            }
+        }
+
+        // Magic FX 2: Real-time Speed / Arpeggio Shimmer (dual Hanning-windowed pitch grains)
+        const float magic2Amt = cfg.fxEnabled ? std::clamp(cfg.magic2Amount, 0.0f, 1.0f) : 0.0f;
+        if (magic2Amt > 0.001f && bus.magic2Buf.getNumSamples() > 1024)
+        {
+            const int bufLen = bus.magic2Buf.getNumSamples();
+            float* gL = bus.magic2Buf.getWritePointer(0);
+            float* gR = bus.magic2Buf.getWritePointer(1);
+
+            const double stepHz = 2.0 + static_cast<double>(magic2Amt) * 10.0;
+            const double stepInc = stepHz / currentSampleRate;
+            const float grainWindowSec = 0.095f - magic2Amt * 0.03f;
+            const double grainSamples = std::max(512.0, currentSampleRate * static_cast<double>(grainWindowSec));
+            const double grainInc = 1.0 / grainSamples;
+
+            // Musical shimmer arpeggio ratios: Unison -> Fifth -> Octave -> Octave
+            static constexpr float kArpRatios[4] = { 1.0f, 1.498307f, 2.0f, 2.0f };
+            static constexpr float kArpPanL[4] = { 0.85f, 1.0f, 0.65f, 1.0f };
+            static constexpr float kArpPanR[4] = { 0.85f, 0.65f, 1.0f, 0.85f };
+
+            const float dryMix = 1.0f - magic2Amt * 0.25f;
+            const float wetMix = magic2Amt * 0.72f;
+            const float pi = juce::MathConstants<float>::pi;
+
+            auto readLinear = [&](const float* src, double readIdx) noexcept -> float
+            {
+                while (readIdx < 0.0)
+                    readIdx += static_cast<double>(bufLen);
+                while (readIdx >= static_cast<double>(bufLen))
+                    readIdx -= static_cast<double>(bufLen);
+                const int i0 = static_cast<int>(readIdx);
+                const int i1 = (i0 + 1) % bufLen;
+                const float frac = static_cast<float>(readIdx - static_cast<double>(i0));
+                return src[i0] + (src[i1] - src[i0]) * frac;
+            };
+
+            for (int s = 0; s < n; ++s)
+            {
+                const float inL = chL[s];
+                const float inR = chR[s];
+
+                const int wp = bus.magic2WritePos;
+                gL[wp] = inL;
+                gR[wp] = inR;
+
+                const int step = bus.magic2StepIndex & 3;
+                const float pitchRatio = kArpRatios[step];
+                const double speedDelta = static_cast<double>(pitchRatio - 1.0f);
+
+                const double p0 = bus.magic2GrainPhase;
+                const double p1 = (p0 + 0.5 >= 1.0) ? (p0 - 0.5) : (p0 + 0.5);
+
+                const float w0 = 0.5f - 0.5f * std::cos(static_cast<float>(p0) * 2.0f * pi);
+                const float w1 = 0.5f - 0.5f * std::cos(static_cast<float>(p1) * 2.0f * pi);
+
+                const double maxOff = grainSamples;
+                const double off0 = (speedDelta >= 0.0)
+                                        ? (1.0 - p0) * speedDelta * maxOff + 24.0
+                                        : p0 * (-speedDelta) * maxOff + 24.0;
+                const double off1 = (speedDelta >= 0.0)
+                                        ? (1.0 - p1) * speedDelta * maxOff + 24.0
+                                        : p1 * (-speedDelta) * maxOff + 24.0;
+
+                const float arpL = readLinear(gL, static_cast<double>(wp) - off0) * w0
+                                 + readLinear(gL, static_cast<double>(wp) - off1) * w1;
+                const float arpR = readLinear(gR, static_cast<double>(wp) - off0) * w0
+                                 + readLinear(gR, static_cast<double>(wp) - off1) * w1;
+
+                // Subtle rhythmic accent pulse synchronized with each arpeggio step
+                const float stepAccent = 0.45f + 0.55f * (1.0f - static_cast<float>(bus.magic2StepPhase));
+
+                chL[s] = inL * dryMix + arpL * wetMix * stepAccent * kArpPanL[step];
+                chR[s] = inR * dryMix + arpR * wetMix * stepAccent * kArpPanR[step];
+
+                bus.magic2WritePos = (wp + 1) % bufLen;
+                bus.magic2GrainPhase += grainInc;
+                if (bus.magic2GrainPhase >= 1.0)
+                    bus.magic2GrainPhase -= 1.0;
+
+                bus.magic2StepPhase += stepInc;
+                if (bus.magic2StepPhase >= 1.0)
+                {
+                    bus.magic2StepPhase -= 1.0;
+                    bus.magic2StepIndex = (bus.magic2StepIndex + 1) & 3;
+                }
+            }
+        }
+
         if (delayWet > 0.001f)
         {
             for (int s = 0; s < n; ++s)
@@ -1092,6 +1472,13 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         if (cfg.fxEnabled && cfg.reverbWet > 0.001f)
             bus.reverb.processStereo(chL, chR, n);
 
+        const int nFx = std::min(n, fxBusScratch.getNumSamples());
+        float* fxL = fxBusScratch.getWritePointer(0);
+        float* fxR = fxBusScratch.getWritePointer(1);
+
+        const float sendAmt = cfg.vst3Enabled ? std::clamp(cfg.vst3Send, 0.0f, 1.0f) : 0.0f;
+        const float dryAmt = 1.0f - sendAmt;
+
         for (int s = 0; s < n; ++s)
         {
             const float outSampleL = chL[s] * gainL;
@@ -1099,13 +1486,47 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             pkL = std::max(pkL, std::abs(outSampleL));
             pkR = std::max(pkR, std::abs(outSampleR));
 
-            outL[s] += outSampleL;
-            if (outR != nullptr)
-                outR[s] += outSampleR;
+            if (sendAmt > 0.001f && s < nFx)
+            {
+                fxL[s] += outSampleL * sendAmt;
+                fxR[s] += outSampleR * sendAmt;
+                if (dryAmt > 0.001f)
+                {
+                    outL[s] += outSampleL * dryAmt;
+                    if (outR != nullptr)
+                        outR[s] += outSampleR * dryAmt;
+                }
+            }
+            else
+            {
+                outL[s] += outSampleL;
+                if (outR != nullptr)
+                    outR[s] += outSampleR;
+            }
         }
 
         bus.peakL.store(pkL, std::memory_order_relaxed);
         bus.peakR.store(pkR, std::memory_order_relaxed);
+    }
+
+    // Process VST3/AU Effect Bus exclusively for channels with Effect VST3 enabled
+    // (always runs while active plugins are loaded so reverb/delay tails decay smoothly)
+    {
+        const int nFx = std::min(numSamples, fxBusScratch.getNumSamples());
+        if (nFx > 0)
+        {
+            if (pluginHost.hasActivePlugins())
+                pluginHost.processBus(fxBusScratch, nFx);
+
+            const float* fxL = fxBusScratch.getReadPointer(0);
+            const float* fxR = fxBusScratch.getReadPointer(1);
+            for (int s = 0; s < nFx; ++s)
+            {
+                outL[s] += fxL[s];
+                if (outR != nullptr)
+                    outR[s] += fxR[s];
+            }
+        }
     }
 
     // Continuous Pad playback
@@ -1178,6 +1599,31 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     }
     drumPeakL.store(dPkL, std::memory_order_relaxed);
     drumPeakR.store(dPkR, std::memory_order_relaxed);
+
+    // Advance gentle mod-wheel vibrato phase once per block (~5.4 Hz)
+    modVibratoPhase += (5.4 * static_cast<double>(numSamples)) / std::max(1.0, currentSampleRate);
+    if (modVibratoPhase >= 1.0)
+        modVibratoPhase = std::fmod(modVibratoPhase, 1.0);
+
+    // 3-Band Master EQ (bypassed cleanly when flat for zero coloration/CPU)
+    const bool eqActive = std::abs(masterEqLowDb.load(std::memory_order_relaxed)) > 0.05f
+                       || std::abs(masterEqMidDb.load(std::memory_order_relaxed)) > 0.05f
+                       || std::abs(masterEqHighDb.load(std::memory_order_relaxed)) > 0.05f;
+    if (eqActive)
+    {
+        for (int s = 0; s < numSamples; ++s)
+        {
+            float l = masterLowL.processSample(outL[s]);
+            l = masterMidL.processSample(l);
+            outL[s] = masterHighL.processSample(l);
+            if (outR != nullptr)
+            {
+                float r = masterLowR.processSample(outR[s]);
+                r = masterMidR.processSample(r);
+                outR[s] = masterHighR.processSample(r);
+            }
+        }
+    }
 
     const float mGain = masterMuted.load(std::memory_order_relaxed) ? 0.0f : masterVolume.load(std::memory_order_relaxed);
     output.applyGain(mGain);

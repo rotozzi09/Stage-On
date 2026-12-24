@@ -227,3 +227,121 @@ export async function nativeGetLevels(): Promise<NativeLevelsSnapshot | null> {
     return null;
   }
 }
+
+export interface NativeInstalledPlugin {
+  name: string;
+  format: 'VST3' | 'AU' | string;
+  path: string;
+}
+
+export interface NativeLoadedPlugin {
+  id: string;
+  name: string;
+  manufacturer?: string;
+  format: 'VST3' | 'AU' | string;
+  path: string;
+  bypassed: boolean;
+  mix: number;
+  hasEditor: boolean;
+}
+
+export interface NativePluginLoadResult {
+  ok: boolean;
+  cancelled?: boolean;
+  error?: string;
+  plugin?: NativeLoadedPlugin;
+}
+
+export async function nativeListInstalledPlugins(): Promise<NativeInstalledPlugin[]> {
+  if (!isNativeJuce()) return [];
+  const raw = await callNative<string>('stageon_listInstalledPlugins');
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as NativeInstalledPlugin[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function nativeGetLoadedPlugins(): Promise<NativeLoadedPlugin[]> {
+  if (!isNativeJuce()) return [];
+  const raw = await callNative<string>('stageon_getLoadedPlugins');
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as NativeLoadedPlugin[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function nativeLoadPluginByPath(path: string): Promise<NativePluginLoadResult> {
+  if (!isNativeJuce()) {
+    return { ok: false, error: 'Host de plugins VST3/AU disponivel apenas no aplicativo nativo.' };
+  }
+  const raw = await callNative<string>('stageon_loadPluginByPath', path);
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Sem resposta do host nativo.' };
+  }
+  try {
+    return JSON.parse(raw) as NativePluginLoadResult;
+  } catch {
+    return { ok: false, error: 'Resposta invalida do host nativo.' };
+  }
+}
+
+export async function nativePickPluginFile(): Promise<NativePluginLoadResult> {
+  if (!isNativeJuce()) {
+    return { ok: false, cancelled: true };
+  }
+  const raw = await callNative<string>('stageon_pickPluginFile');
+  if (typeof raw !== 'string') {
+    return { ok: false, cancelled: true };
+  }
+  try {
+    return JSON.parse(raw) as NativePluginLoadResult;
+  } catch {
+    return { ok: false, error: 'Resposta invalida ao selecionar plugin.' };
+  }
+}
+
+export async function nativeRemovePlugin(id: string): Promise<boolean> {
+  if (!isNativeJuce()) return false;
+  return Boolean(await callNative<boolean>('stageon_removePlugin', id));
+}
+
+export function nativeSetPluginParams(id: string, bypassed: boolean, mix: number): void {
+  if (!isNativeJuce()) return;
+  callNativeFireAndForget('stageon_setPluginParams', id, bypassed, mix);
+}
+
+export async function nativeOpenPluginEditor(id: string): Promise<{ ok: boolean; error?: string }> {
+  if (!isNativeJuce()) {
+    return { ok: false, error: 'Interface do plugin disponivel apenas no app nativo.' };
+  }
+  const raw = await callNative<string>('stageon_openPluginEditor', id);
+  if (typeof raw !== 'string') return { ok: false, error: 'Sem resposta do host nativo.' };
+  try {
+    return JSON.parse(raw) as { ok: boolean; error?: string };
+  } catch {
+    return { ok: false, error: 'Resposta invalida ao abrir editor.' };
+  }
+}
+
+export async function nativeSerializePluginRack(): Promise<string> {
+  if (!isNativeJuce()) return '[]';
+  const raw = await callNative<string>('stageon_serializePluginRack');
+  return typeof raw === 'string' && raw.length > 0 ? raw : '[]';
+}
+
+export async function nativeRestorePluginRack(json: string): Promise<{ ok: boolean; error?: string }> {
+  if (!isNativeJuce()) return { ok: false };
+  const raw = await callNative<string>('stageon_restorePluginRack', json);
+  if (typeof raw !== 'string') return { ok: false };
+  try {
+    return JSON.parse(raw) as { ok: boolean; error?: string };
+  } catch {
+    return { ok: false };
+  }
+}

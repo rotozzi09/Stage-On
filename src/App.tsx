@@ -21,6 +21,7 @@ import {
   Mod2Type,
   FilterModel,
   ReverbType,
+  PerformanceSettingsState,
 } from './types';
 import { MidiLearnProvider, ArmedMidiTarget, formatMidiMappingBadge } from './MidiLearnContext';
 import { Header } from './components/Header';
@@ -37,7 +38,15 @@ import { Vst3Modal } from './components/Vst3Modal';
 import { FlowchartLines } from './components/FlowchartLines';
 import { audioEngine } from './audioEngine';
 import { midiToNoteName, noteNameToMidi, isMidiInChannelSplit } from './utils/midiNotes';
-import { isNativeJuce, nativePickTimbreFile } from './utils/nativeBridge';
+import {
+  isNativeJuce,
+  nativePickTimbreFile,
+  nativeGetLoadedPlugins,
+  nativeRemovePlugin,
+  nativeSetPluginParams,
+  nativeSerializePluginRack,
+  nativeRestorePluginRack,
+} from './utils/nativeBridge';
 
 const SUPPORTED_TIMBRE_EXTENSIONS = new Set([
   'sf2',
@@ -87,6 +96,7 @@ const createEmptyChannel = (index: number): ChannelState => ({
   splitHi: 'G6',
   velocityCurve: 'medium',
   midiChannel: index,
+  vst3Enabled: false,
   fxChain: {
     enabled: true,
     mod1: { enabled: false, type: 'trem', rate: 0.2, amount: 0 },
@@ -95,6 +105,8 @@ const createEmptyChannel = (index: number): ChannelState => ({
     mod2: { enabled: false, type: 'chor', rate: 0.3, amount: 0 },
     comp: { enabled: false, amount: 0, fast: false },
     reverb: { enabled: false, type: 'hall', dryWet: 0, bright: false },
+    magic1: { enabled: true, amount: 0 },
+    magic2: { enabled: true, amount: 0 },
   },
   engineParams: {
     cutoff: 12000,
@@ -151,6 +163,8 @@ const REVERB_TYPES: ReverbType[] = ['room', 'booth', 'spring', 'stage', 'hall', 
 const cloneChannels = (list: ChannelState[]): ChannelState[] =>
   list.slice(0, 7).map((c) => ({
     ...c,
+    vst3Enabled: c.vst3Enabled ?? false,
+    vst3Send: typeof c.vst3Send === 'number' ? c.vst3Send : 1,
     fxChain: {
       enabled: c.fxChain.enabled,
       mod1: { ...c.fxChain.mod1 },
@@ -159,6 +173,12 @@ const cloneChannels = (list: ChannelState[]): ChannelState[] =>
       mod2: { ...c.fxChain.mod2 },
       comp: { ...c.fxChain.comp },
       reverb: { ...c.fxChain.reverb },
+      magic1: {
+        enabled: c.fxChain.magic1?.enabled ?? true,
+        amount: c.fxChain.magic1?.amount ?? 0,
+        sync: c.fxChain.magic1?.sync ?? false,
+      },
+      magic2: { enabled: c.fxChain.magic2?.enabled ?? true, amount: c.fxChain.magic2?.amount ?? 0 },
     },
     engineParams: {
       ...c.engineParams,
@@ -237,6 +257,223 @@ export default function App() {
     () => loadInitialPresetSlots()[0]?.masterMuted ?? false
   );
   const [vstPlugins, setVstPlugins] = useState<Vst3PluginSlot[]>([]);
+  const PERF_STORAGE_KEY = 'stageon_perf_settings_v1';
+  const VST_RACK_STORAGE_KEY = 'stageon_vst_rack_v1';
+
+  const [performanceSettings, setPerformanceSettings] = useState<PerformanceSettingsState>(() => {
+    const def: PerformanceSettingsState = {
+      bpm: 120,
+      syncDelayToBpm: false,
+      syncMagic1ToBpm: false,
+      masterEq: { lowDb: 0, midDb: 0, highDb: 0 },
+    };
+    try {
+      const raw = localStorage.getItem(PERF_STORAGE_KEY);
+      if (!raw) return def;
+      const p = JSON.parse(raw) as Partial<PerformanceSettingsState>;
+      return {
+        bpm: typeof p.bpm === 'number' ? Math.max(40, Math.min(240, p.bpm)) : 120,
+        syncDelayToBpm: Boolean(p.syncDelayToBpm),
+        syncMagic1ToBpm: Boolean(p.syncMagic1ToBpm),
+        masterEq: {
+          lowDb: typeof p.masterEq?.lowDb === 'number' ? p.masterEq.lowDb : 0,
+          midDb: typeof p.masterEq?.midDb === 'number' ? p.masterEq.midDb : 0,
+          highDb: typeof p.masterEq?.highDb === 'number' ? p.masterEq.highDb : 0,
+        },
+      };
+    } catch {
+      return def;
+    }
+  });
+
+  // Persist & sync global BPM, Sync options, and 3-band Master EQ to native engine
+  useEffect(() => {
+    audioEngine.setGlobalBpm(performanceSettings.bpm);
+    audioEngine.setMasterEq(
+      performanceSettings.masterEq.lowDb,
+      performanceSettings.masterEq.midDb,
+      performanceSettings.masterEq.highDb
+    );
+    try {
+      localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(performanceSettings));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    const syncedDelayMs = Math.max(20, Math.min(1900, Math.round((60000 / performanceSettings.bpm) * 0.5)));
+    setChannels((prev) => {
+      let changed = false;
+      const next = prev.map((ch) => {
+        const curSync = ch.fxChain.magic1?.sync ?? false;
+        const needMagicSync = curSync !== performanceSettings.syncMagic1ToBpm;
+        const needDelaySync =
+          performanceSettings.syncDelayToBpm && Math.abs(ch.fxChain.delay.delayMs - syncedDelayMs) > 1;
+        if (!needMagicSync && !needDelaySync) return ch;
+        changed = true;
+        return {
+          ...ch,
+          fxChain: {
+            ...ch.fxChain,
+            delay: needDelaySync ? { ...ch.fxChain.delay, delayMs: syncedDelayMs } : ch.fxChain.delay,
+            magic1: needMagicSync
+              ? {
+                  enabled: ch.fxChain.magic1?.enabled ?? true,
+                  amount: ch.fxChain.magic1?.amount ?? 0,
+                  sync: performanceSettings.syncMagic1ToBpm,
+                }
+              : ch.fxChain.magic1,
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [performanceSettings]);
+
+  // Hydrate & auto-restore native VST3/AU plugin rack (including plugin presets) on launch
+  const vstRackHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!isNativeJuce()) return;
+    let active = true;
+    const syncFromNative = async () => {
+      let list = await nativeGetLoadedPlugins();
+      if (!active) return;
+      if (list.length === 0) {
+        try {
+          const savedRack = localStorage.getItem(VST_RACK_STORAGE_KEY);
+          if (savedRack && savedRack !== '[]') {
+            await nativeRestorePluginRack(savedRack);
+            list = await nativeGetLoadedPlugins();
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      if (!active) return;
+      setVstPlugins(
+        list.map((p) => ({
+          id: p.id,
+          name: p.name,
+          fileName: p.path.split(/[\\/]/).pop() || p.name,
+          manufacturer: p.manufacturer,
+          format: p.format,
+          path: p.path,
+          hasEditor: p.hasEditor,
+          target: 'fxbus',
+          bypassed: p.bypassed,
+          mix: p.mix,
+        }))
+      );
+      vstRackHydratedRef.current = true;
+    };
+    void syncFromNative();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist VST3/AU rack state whenever plugins change in native host
+  useEffect(() => {
+    if (!isNativeJuce() || !vstRackHydratedRef.current) return;
+    const timer = setTimeout(() => {
+      void nativeSerializePluginRack().then((json) => {
+        try {
+          localStorage.setItem(VST_RACK_STORAGE_KEY, json);
+        } catch {
+          // Ignore storage quota errors
+        }
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [vstPlugins]);
+
+  const handleExportBackup = async () => {
+    const rackJson = isNativeJuce()
+      ? await nativeSerializePluginRack()
+      : localStorage.getItem(VST_RACK_STORAGE_KEY) || '[]';
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      presetSlots,
+      midiMappings,
+      performanceSettings,
+      vstRackJson: rackJson,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `stageon-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleImportBackup = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        presetSlots?: PresetSlot[];
+        midiMappings?: Record<string, MidiMapping>;
+        performanceSettings?: PerformanceSettingsState;
+        vstRackJson?: string;
+      };
+      if (Array.isArray(parsed.presetSlots) && parsed.presetSlots.length > 0) {
+        const sanitized = createDefaultPresetSlots().map((def) => {
+          const m = parsed.presetSlots!.find((s) => s && s.slot === def.slot);
+          if (!m || !Array.isArray(m.channels)) return def;
+          return {
+            ...def,
+            name: typeof m.name === 'string' && m.name.trim() ? m.name : def.name,
+            stored: Boolean(m.stored),
+            channels: cloneChannels(m.channels),
+            pads: m.pads ? clonePads(m.pads) : def.pads,
+            masterVolume: typeof m.masterVolume === 'number' ? m.masterVolume : 0.85,
+            masterMuted: Boolean(m.masterMuted),
+          };
+        });
+        setPresetSlots(sanitized);
+        try {
+          localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(sanitized));
+        } catch {}
+        const current = sanitized.find((s) => s.slot === activePresetSlot) || sanitized[0];
+        if (current) {
+          setChannels(cloneChannels(current.channels));
+          setPads(clonePads(current.pads));
+          setPresetName(current.name);
+        }
+      }
+      if (parsed.midiMappings && typeof parsed.midiMappings === 'object') {
+        setMidiMappings(parsed.midiMappings);
+      }
+      if (parsed.performanceSettings) {
+        setPerformanceSettings(parsed.performanceSettings);
+      }
+      if (typeof parsed.vstRackJson === 'string') {
+        try {
+          localStorage.setItem(VST_RACK_STORAGE_KEY, parsed.vstRackJson);
+        } catch {}
+        if (isNativeJuce()) {
+          await nativeRestorePluginRack(parsed.vstRackJson);
+          const list = await nativeGetLoadedPlugins();
+          setVstPlugins(
+            list.map((p) => ({
+              id: p.id,
+              name: p.name,
+              fileName: p.path.split(/[\\/]/).pop() || p.name,
+              manufacturer: p.manufacturer,
+              format: p.format,
+              path: p.path,
+              hasEditor: p.hasEditor,
+              target: 'fxbus',
+              bypassed: p.bypassed,
+              mix: p.mix,
+            }))
+          );
+        }
+      }
+    } catch {
+      showLoadError('Arquivo de backup inválido. Selecione um JSON exportado pelo Stage On.');
+    }
+  };
   const [isVst3Open, setIsVst3Open] = useState<boolean>(false);
   const [timbreFolders, setTimbreFolders] = useState<TimbreFolder[]>([]);
   const [pads, setPads] = useState<ContinuousPadState>(() =>
@@ -833,12 +1070,22 @@ export default function App() {
           if (prop === 'solo') {
             return isEdge ? { ...ch, solo: !ch.solo } : ch;
           }
+          if (prop === 'vst3Enabled') {
+            return isEdge ? { ...ch, vst3Enabled: !(ch.vst3Enabled ?? false) } : ch;
+          }
           if (prop === 'volume') {
             return { ...ch, volume: norm };
           }
           if (prop === 'knobTarget') {
             if (!isEdge) return ch;
-            const targets: Array<'reverb' | 'delay' | 'comp' | 'cutoff'> = ['reverb', 'delay', 'comp', 'cutoff'];
+            const targets: Array<'reverb' | 'delay' | 'comp' | 'cutoff' | 'magic1' | 'magic2'> = [
+              'reverb',
+              'delay',
+              'comp',
+              'cutoff',
+              'magic1',
+              'magic2',
+            ];
             const curr = ch.knobTarget || 'reverb';
             const next = targets[(targets.indexOf(curr) + 1) % targets.length];
             return { ...ch, knobTarget: next };
@@ -861,6 +1108,18 @@ export default function App() {
               return {
                 ...ch,
                 fxChain: { ...ch.fxChain, comp: { ...ch.fxChain.comp, enabled: norm > 0, amount: norm } },
+              };
+            }
+            if (target === 'magic1') {
+              return {
+                ...ch,
+                fxChain: { ...ch.fxChain, magic1: { enabled: true, amount: norm } },
+              };
+            }
+            if (target === 'magic2') {
+              return {
+                ...ch,
+                fxChain: { ...ch.fxChain, magic2: { enabled: true, amount: norm } },
               };
             }
             const cutoffHz = Math.round(200 * Math.pow(12000 / 200, norm));
@@ -993,6 +1252,46 @@ export default function App() {
                 return { ...ch, fxChain: { ...fx, reverb: { ...fx.reverb, bright: !fx.reverb.bright } } };
               }
             }
+            if (fxSub === 'magic1') {
+              if (fxParam === 'enabled' && isEdge) {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    magic1: { enabled: !(fx.magic1?.enabled ?? true), amount: fx.magic1?.amount ?? 0 },
+                  },
+                };
+              }
+              if (fxParam === 'amount') {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    magic1: { enabled: norm > 0 ? true : (fx.magic1?.enabled ?? true), amount: norm },
+                  },
+                };
+              }
+            }
+            if (fxSub === 'magic2') {
+              if (fxParam === 'enabled' && isEdge) {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    magic2: { enabled: !(fx.magic2?.enabled ?? true), amount: fx.magic2?.amount ?? 0 },
+                  },
+                };
+              }
+              if (fxParam === 'amount') {
+                return {
+                  ...ch,
+                  fxChain: {
+                    ...fx,
+                    magic2: { enabled: norm > 0 ? true : (fx.magic2?.enabled ?? true), amount: norm },
+                  },
+                };
+              }
+            }
           }
 
           return ch;
@@ -1119,6 +1418,15 @@ export default function App() {
           (m) => m.sourceType === 'cc' && m.midiChannel === midiCh && m.number === cc
         );
         matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, isRisingEdge));
+
+        // Always forward unmapped core live performance CCs to the native C++ engine (Sustain, Modulation, Expression)
+        if (matched.length === 0 && (cc === 64 || cc === 1 || cc === 11)) {
+          channelsRef.current.forEach((ch) => {
+            if (!ch.power) return;
+            if (ch.midiChannel !== 'omni' && ch.midiChannel !== midiCh) return;
+            audioEngine.setMidiCC(ch.id, cc, norm);
+          });
+        }
         return;
       }
 
@@ -1134,7 +1442,15 @@ export default function App() {
         const matched = Object.values(midiMappingsRef.current).filter(
           (m) => m.sourceType === 'pitchbend' && m.midiChannel === midiCh
         );
-        matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, false));
+        if (matched.length > 0) {
+          matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, false));
+        } else {
+          channelsRef.current.forEach((ch) => {
+            if (!ch.power) return;
+            if (ch.midiChannel !== 'omni' && ch.midiChannel !== midiCh) return;
+            audioEngine.setPitchBend(ch.id, norm);
+          });
+        }
         return;
       }
 
@@ -1543,12 +1859,17 @@ export default function App() {
         }}
       />
 
-      {/* Audio / MIDI Settings Modal (accessed exclusively by the gear icon) */}
+      {/* Audio / MIDI / Stage Settings Modal (accessed exclusively by the gear icon) */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         audioSettings={audioSettings}
         onUpdateAudioSettings={setAudioSettings}
+        performanceSettings={performanceSettings}
+        onUpdatePerformanceSettings={setPerformanceSettings}
+        onPanic={handlePanic}
+        onExportBackup={() => void handleExportBackup()}
+        onImportBackup={(file) => void handleImportBackup(file)}
         channels={channels}
         onUpdateChannel={handleUpdateChannel}
         midiDevices={midiDevices}
@@ -1558,23 +1879,37 @@ export default function App() {
         onRefreshMidi={() => refreshMidiRef.current?.()}
       />
 
-      {/* VST3 Host Rack Modal (opened from the MASTER card VST3 button) */}
+      {/* VST3 / AU Host Rack Modal (opened from the MASTER card VST3 button) */}
       <Vst3Modal
         isOpen={isVst3Open}
         onClose={() => setIsVst3Open(false)}
         vstPlugins={vstPlugins}
+        channels={channels}
+        onUpdateChannel={handleUpdateChannel}
         onAddVstPlugin={(plugin) => setVstPlugins((prev) => [...prev, plugin])}
         onToggleBypass={(id) =>
           setVstPlugins((prev) =>
-            prev.map((p) => (p.id === id ? { ...p, bypassed: !p.bypassed } : p))
+            prev.map((p) => {
+              if (p.id !== id) return p;
+              const nextBypass = !p.bypassed;
+              nativeSetPluginParams(p.id, nextBypass, p.mix);
+              return { ...p, bypassed: nextBypass };
+            })
           )
         }
         onChangeMix={(id, mix) =>
-          setVstPlugins((prev) => prev.map((p) => (p.id === id ? { ...p, mix } : p)))
+          setVstPlugins((prev) =>
+            prev.map((p) => {
+              if (p.id !== id) return p;
+              nativeSetPluginParams(p.id, p.bypassed, mix);
+              return { ...p, mix };
+            })
+          )
         }
-        onRemoveVstPlugin={(id) =>
-          setVstPlugins((prev) => prev.filter((p) => p.id !== id))
-        }
+        onRemoveVstPlugin={(id) => {
+          void nativeRemovePlugin(id);
+          setVstPlugins((prev) => prev.filter((p) => p.id !== id));
+        }}
       />
       {loadErrorToast && (
         <div

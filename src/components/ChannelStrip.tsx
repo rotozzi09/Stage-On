@@ -121,13 +121,15 @@ const CHANNEL_LETTERS: Record<string, string> = {
   ch7: 'N',
 };
 
-const KNOB_TARGETS: KnobTarget[] = ['reverb', 'delay', 'comp', 'cutoff'];
+const KNOB_TARGETS: KnobTarget[] = ['reverb', 'delay', 'comp', 'cutoff', 'magic1', 'magic2'];
 
 const KNOB_LABELS: Record<KnobTarget, string> = {
   reverb: 'REVERB',
   delay: 'DELAY',
   comp: 'COMP',
   cutoff: 'CUT/OFF',
+  magic1: 'MAGIC 1',
+  magic2: 'MAGIC 2',
 };
 
 const CUTOFF_MIN = 200;
@@ -186,6 +188,10 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         return channel.fxChain.comp.enabled ? channel.fxChain.comp.amount : 0;
       case 'cutoff':
         return cutoffToNorm(channel.engineParams.cutoff ?? CUTOFF_MAX);
+      case 'magic1':
+        return (channel.fxChain.magic1?.enabled ?? true) ? (channel.fxChain.magic1?.amount ?? 0) : 0;
+      case 'magic2':
+        return (channel.fxChain.magic2?.enabled ?? true) ? (channel.fxChain.magic2?.amount ?? 0) : 0;
     }
   };
 
@@ -214,6 +220,22 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         fxChain: {
           ...channel.fxChain,
           comp: { ...channel.fxChain.comp, enabled: norm > 0, amount: norm },
+        },
+      });
+    } else if (target === 'magic1') {
+      onUpdate({
+        ...channel,
+        fxChain: {
+          ...channel.fxChain,
+          magic1: { enabled: true, amount: norm },
+        },
+      });
+    } else if (target === 'magic2') {
+      onUpdate({
+        ...channel,
+        fxChain: {
+          ...channel.fxChain,
+          magic2: { enabled: true, amount: norm },
         },
       });
     } else if (target === 'cutoff') {
@@ -291,6 +313,15 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         dryWet: channel.fxChain.reverb.dryWet,
         bright: channel.fxChain.reverb.bright,
       },
+      magic1: {
+        enabled: channel.fxChain.magic1?.enabled ?? true,
+        amount: channel.fxChain.magic1?.amount ?? 0,
+        sync: channel.fxChain.magic1?.sync ?? false,
+      },
+      magic2: {
+        enabled: channel.fxChain.magic2?.enabled ?? true,
+        amount: channel.fxChain.magic2?.amount ?? 0,
+      },
       nativeMeta: {
         power: channel.power,
         mute: channel.mute,
@@ -300,6 +331,8 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         splitHi: noteNameToMidi(channel.splitHi),
         octave: channel.octave ?? 0,
         transpose: channel.transpose ?? 0,
+        vst3Enabled: channel.vst3Enabled ?? false,
+        vst3Send: channel.vst3Send ?? 1,
       },
     });
   }, [
@@ -308,6 +341,8 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     channel.mute,
     channel.solo,
     channel.midiChannel,
+    channel.vst3Enabled,
+    channel.vst3Send,
     channel.splitLo,
     channel.splitHi,
     channel.octave,
@@ -681,9 +716,11 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             if (!effectivePower) return;
             onSelectFx(channel.id);
           }}
-          className={`h-[30px] rounded-[7px] flex items-center justify-center border transition-all ${
+          className={`relative h-[30px] rounded-[7px] flex items-center justify-center border transition-all ${
             isFxSelected && effectivePower
               ? 'text-white border-white/40'
+              : channel.vst3Enabled && effectivePower
+              ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/55'
               : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
           }`}
           style={
@@ -694,9 +731,19 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
                 }
               : undefined
           }
-          title="Abrir Layer FX & Editor"
+          title={
+            channel.vst3Enabled
+              ? 'Abrir Layer FX & Editor (Effect VST3 ativo neste canal)'
+              : 'Abrir Layer FX & Editor'
+          }
         >
           <FxFocusIcon className="w-4 h-4" />
+          {channel.vst3Enabled && effectivePower && (
+            <span
+              aria-hidden="true"
+              className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)]"
+            />
+          )}
         </button>
       </div>
 
@@ -932,8 +979,8 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           </div>
         </MidiMappable>
 
-        {/* Fixed-width FX label + percentage/Hz column (sized for CUT/OFF & 12.0kHz with zero shift) */}
-        <div className="w-[66px] flex flex-col items-center justify-center leading-tight">
+        {/* Fixed-width FX label + percentage/Hz column (sized for CUT/OFF, MAGIC 1/2 & 12.0kHz with zero shift) */}
+        <div className="w-[68px] flex flex-col items-center justify-center leading-tight">
           <MidiMappable
             controlId={`ch:${channel.id}:knobTarget`}
             label={`${CHANNEL_LETTERS[channel.id] || channel.id} · Trocar Knob`}
@@ -945,10 +992,10 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               type="button"
               disabled={!effectivePower && !midiLearnActive}
               onClick={handleCycleKnobTarget}
-              className="w-full text-center px-1.5 py-[3px] rounded-md text-[9.5px] font-semibold tracking-[0.06em] text-slate-100 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.18] hover:border-white/[0.34] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+              className="w-full text-center px-1.5 py-[3px] rounded-md text-[9.5px] font-semibold tracking-[0.05em] text-slate-100 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.18] hover:border-white/[0.34] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
               title={
                 effectivePower
-                  ? 'Clique para alternar entre Reverb, Delay, Compressor e Cut/Off'
+                  ? 'Clique para alternar entre Reverb, Delay, Compressor, Cut/Off, Magic 1 (Pulse) e Magic 2 (Speed/Arp)'
                   : 'Canal desabilitado'
               }
             >

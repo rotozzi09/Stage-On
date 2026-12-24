@@ -55,6 +55,7 @@ void StageOnAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     juce::ValueTree state("StageOnState");
     state.setProperty("uiJson", getSerializedUiState(), nullptr);
+    state.setProperty("fxHostJson", engine.getPluginHost().serializeStateJson(), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
@@ -65,8 +66,16 @@ void StageOnAudioProcessor::setStateInformation(const void* data, int sizeInByte
     if (auto xmlState = getXmlFromBinary(data, sizeInBytes))
     {
         auto tree = juce::ValueTree::fromXml(*xmlState);
-        if (tree.isValid() && tree.hasProperty("uiJson"))
-            setSerializedUiState(tree.getProperty("uiJson").toString());
+        if (tree.isValid())
+        {
+            if (tree.hasProperty("uiJson"))
+                setSerializedUiState(tree.getProperty("uiJson").toString());
+            if (tree.hasProperty("fxHostJson"))
+            {
+                juce::String err;
+                engine.getPluginHost().restoreStateJson(tree.getProperty("fxHostJson").toString(), err);
+            }
+        }
     }
 }
 

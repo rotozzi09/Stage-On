@@ -66,6 +66,15 @@ export interface ChannelFxParams {
     dryWet: number;
     bright: boolean;
   };
+  magic1?: {
+    enabled: boolean;
+    amount: number;
+    sync?: boolean;
+  };
+  magic2?: {
+    enabled: boolean;
+    amount: number;
+  };
   nativeMeta?: {
     power: boolean;
     mute: boolean;
@@ -75,6 +84,8 @@ export interface ChannelFxParams {
     splitHi: number;
     octave: number;
     transpose: number;
+    vst3Enabled?: boolean;
+    vst3Send?: number;
   };
 }
 
@@ -283,6 +294,11 @@ class NativeAudioEngineBridge {
       compFast: params.comp.fast,
       drive: params.ampEq.enabled ? params.ampEq.drive : 0,
       chorusWet: params.mod2.enabled ? params.mod2.amount : 0,
+      magic1Amount: params.magic1?.enabled ? params.magic1.amount : 0,
+      magic2Amount: params.magic2?.enabled ? params.magic2.amount : 0,
+      magic1Sync: params.magic1?.sync ?? false,
+      vst3Enabled: params.nativeMeta?.vst3Enabled ?? false,
+      vst3Send: params.nativeMeta?.vst3Send ?? 1,
     };
     callNativeFireAndForget('stageon_setChannelParams', chIdx, JSON.stringify(nativeCfg));
   }
@@ -451,6 +467,35 @@ class NativeAudioEngineBridge {
     this.masterMuted = muted;
     if (!isNativeJuce()) return;
     callNativeFireAndForget('stageon_setMaster', this.masterVolume, this.masterMuted);
+  }
+
+  public setMasterEq(lowDb: number, midDb: number, highDb: number) {
+    if (!isNativeJuce()) return;
+    callNativeFireAndForget('stageon_setMasterEq', lowDb, midDb, highDb);
+  }
+
+  public setGlobalBpm(bpm: number) {
+    if (!isNativeJuce()) return;
+    callNativeFireAndForget('stageon_setGlobalBpm', Math.max(40, Math.min(240, bpm)));
+  }
+
+  public setMidiCC(channelId: string, ccNumber: number, value01: number) {
+    if (!isNativeJuce()) return;
+    callNativeFireAndForget(
+      'stageon_setMidiCC',
+      this.channelIdToIndex(channelId),
+      ccNumber,
+      Math.max(0, Math.min(1, value01))
+    );
+  }
+
+  public setPitchBend(channelId: string, norm01: number) {
+    if (!isNativeJuce()) return;
+    callNativeFireAndForget(
+      'stageon_setPitchBend',
+      this.channelIdToIndex(channelId),
+      Math.max(0, Math.min(1, norm01))
+    );
   }
 }
 

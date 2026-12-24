@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SoundFontLoader.h"
+#include "PluginHostRack.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -42,6 +43,11 @@ struct ChannelConfig
     bool compFast = false;
     float drive = 0.0f;
     float chorusWet = 0.0f;
+    float magic1Amount = 0.0f; // Pulse acceleration (0..1)
+    float magic2Amount = 0.0f; // Speed / Arpeggio shimmer (0..1)
+    bool magic1Sync = false;   // Sync Magic FX 1 pulse rate to global BPM
+    bool vst3Enabled = false;  // Route channel through loaded VST3/AU Effect Bus
+    float vst3Send = 1.0f;     // Send level into VST3/AU Effect Bus (0..1)
 };
 
 struct LoadSummary
@@ -97,7 +103,14 @@ public:
     void setChannelConfig(int channelIndex, const ChannelConfig& cfg);
     void setMasterVolume(float volume);
     void setMasterMuted(bool muted);
+    void setMasterEq(float lowDb, float midDb, float highDb);
+    void setGlobalBpm(float bpm);
     void setDrumVolume(float volume);
+
+    void setMidiControllerForChannel(int channelIndex, int ccNumber, float value01);
+    void setPitchBendForChannel(int channelIndex, float norm01);
+    void handleIncomingMidiController(int midiChannel, int ccNumber, int ccValue);
+    void handleIncomingPitchBend(int midiChannel, int pitchWheelValue);
 
     void beginPresetTransition();
     void noteOnChannel(int channelIndex, int midiNote, float velocity01);
@@ -115,6 +128,8 @@ public:
     std::pair<float, float> getPadLevels() const;
 
     juce::AudioFormatManager& getFormatManager() { return formatManager; }
+    PluginHostRack& getPluginHost() noexcept { return pluginHost; }
+    const PluginHostRack& getPluginHost() const noexcept { return pluginHost; }
 
 private:
     enum class JobKind { File, LibraryPreset, Memory };
@@ -154,6 +169,7 @@ private:
     {
         bool active = false;
         bool isDrum = false;
+        bool sustainedByPedal = false;
         int channelIndex = 0;
         int generation = 0;
         int midiNote = 60;
@@ -199,9 +215,23 @@ private:
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayL { 192000 };
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayR { 192000 };
         juce::AudioBuffer<float> scratch;
+        juce::AudioBuffer<float> magic2Buf;
+        int magic2WritePos = 0;
+        double magic1Phase = 0.0;
+        double magic2StepPhase = 0.0;
+        double magic2GrainPhase = 0.0;
+        int magic2StepIndex = 0;
+        float magic1LpL = 0.0f;
+        float magic1LpR = 0.0f;
         bool chorusWasActive = false;
         bool reverbWasActive = false;
         bool delayWasActive = false;
+        bool magic1WasActive = false;
+        bool magic2WasActive = false;
+        bool sustainDown = false;
+        float expressionGain = 1.0f;
+        float modWheel = 0.0f;
+        float pitchBendRatio = 1.0f;
         std::atomic<float> peakL { 0.0f };
         std::atomic<float> peakR { 0.0f };
     };
@@ -221,12 +251,14 @@ private:
                                const std::shared_ptr<const LoadedInstrument>& instrument);
     Voice* allocateVoiceSlot();
     void applyChannelDspParams(int ch);
+    void updateMasterEqCoeffs();
     void rebuildPadVoicesLocked();
     void retireAssetRT(std::shared_ptr<const SampleBufferAsset>& asset);
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;
     uint64_t voiceAgeSeq = 0;
+    double modVibratoPhase = 0.0;
 
     juce::AudioFormatManager formatManager;
     juce::SpinLock stateLock;
@@ -268,6 +300,16 @@ private:
     std::array<Voice, kMaxVoices> voices;
     std::array<ChannelBusDsp, kNumChannels> channelBuses;
     juce::AudioBuffer<float> drumScratch;
+    juce::AudioBuffer<float> fxBusScratch;
+    PluginHostRack pluginHost;
+    juce::dsp::IIR::Filter<float> masterLowL, masterLowR;
+    juce::dsp::IIR::Filter<float> masterMidL, masterMidR;
+    juce::dsp::IIR::Filter<float> masterHighL, masterHighR;
+    std::atomic<float> masterEqLowDb { 0.0f };
+    std::atomic<float> masterEqMidDb { 0.0f };
+    std::atomic<float> masterEqHighDb { 0.0f };
+    std::atomic<bool> masterEqDirty { true };
+    std::atomic<float> globalBpm { 120.0f };
     juce::dsp::Limiter<float> masterLimiter;
 
     std::atomic<int> presetGeneration { 1 };

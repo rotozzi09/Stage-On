@@ -10,7 +10,7 @@ export type TimbreCategoryId =
   | 'pads'
   | 'guitars';
 
-export type KnobTarget = 'reverb' | 'delay' | 'comp' | 'cutoff';
+export type KnobTarget = 'reverb' | 'delay' | 'comp' | 'cutoff' | 'magic1' | 'magic2';
 
 export interface TimbreCategoryMeta {
   id: TimbreCategoryId;
@@ -105,6 +105,8 @@ export interface FxChainState {
   mod2: { enabled: boolean; type: Mod2Type; rate: number; amount: number };
   comp: { enabled: boolean; amount: number; fast: boolean };
   reverb: { enabled: boolean; type: ReverbType; dryWet: number; bright: boolean };
+  magic1?: { enabled: boolean; amount: number; sync?: boolean };
+  magic2?: { enabled: boolean; amount: number };
 }
 
 export interface ChannelState {
@@ -126,6 +128,8 @@ export interface ChannelState {
   splitHi: string;
   velocityCurve: 'soft' | 'medium' | 'heavy';
   midiChannel: 'omni' | number;
+  vst3Enabled?: boolean;
+  vst3Send?: number; // 0..1 send level into VST3/AU Effect Bus
   fxChain: FxChainState;
   engineParams: {
     sampleFile?: string;
@@ -187,6 +191,10 @@ export interface Vst3PluginSlot {
   id: string;
   name: string;
   fileName: string;
+  manufacturer?: string;
+  format?: string; // 'VST3' | 'AU'
+  path?: string;
+  hasEditor?: boolean;
   target: 'master' | string; // 'master' or channelId
   bypassed: boolean;
   mix: number; // 0..1
@@ -234,4 +242,17 @@ export interface AudioSettingsState {
   sampleRates: number[];
   bufferSize: number;
   bufferSizes: number[];
+}
+
+export interface MasterEqState {
+  lowDb: number;  // -12..+12 (160 Hz)
+  midDb: number;  // -12..+12 (1 kHz)
+  highDb: number; // -12..+12 (5.5 kHz)
+}
+
+export interface PerformanceSettingsState {
+  bpm: number; // 40..240
+  syncDelayToBpm: boolean;
+  syncMagic1ToBpm: boolean;
+  masterEq: MasterEqState;
 }

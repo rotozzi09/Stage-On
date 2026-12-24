@@ -279,6 +279,11 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     cfg.compFast = getBoolProp(parsed, "compFast", false);
                     cfg.drive = getFloatProp(parsed, "drive", 0.0f);
                     cfg.chorusWet = getFloatProp(parsed, "chorusWet", 0.0f);
+                    cfg.magic1Amount = getFloatProp(parsed, "magic1Amount", 0.0f);
+                    cfg.magic2Amount = getFloatProp(parsed, "magic2Amount", 0.0f);
+                    cfg.magic1Sync = getBoolProp(parsed, "magic1Sync", false);
+                    cfg.vst3Enabled = getBoolProp(parsed, "vst3Enabled", false);
+                    cfg.vst3Send = getFloatProp(parsed, "vst3Send", 1.0f);
                     audioProcessor.getSampleEngine().setChannelConfig(ch, cfg);
                 }
                 complete(true);
@@ -290,6 +295,48 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     audioProcessor.getSampleEngine().setMasterVolume(static_cast<float>(args[0]));
                 if (args.size() >= 2)
                     audioProcessor.getSampleEngine().setMasterMuted(static_cast<bool>(args[1]));
+                complete(true);
+            })
+        .withNativeFunction("stageon_setMasterEq",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 3)
+                {
+                    audioProcessor.getSampleEngine().setMasterEq(
+                        static_cast<float>(args[0]),
+                        static_cast<float>(args[1]),
+                        static_cast<float>(args[2]));
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_setGlobalBpm",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 1)
+                    audioProcessor.getSampleEngine().setGlobalBpm(static_cast<float>(args[0]));
+                complete(true);
+            })
+        .withNativeFunction("stageon_setMidiCC",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 3)
+                {
+                    audioProcessor.getSampleEngine().setMidiControllerForChannel(
+                        static_cast<int>(args[0]),
+                        static_cast<int>(args[1]),
+                        static_cast<float>(args[2]));
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_setPitchBend",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 2)
+                {
+                    audioProcessor.getSampleEngine().setPitchBendForChannel(
+                        static_cast<int>(args[0]),
+                        static_cast<float>(args[1]));
+                }
                 complete(true);
             })
         .withNativeFunction("stageon_setDrumVolume",
@@ -537,6 +584,182 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                 if (args.size() >= 1)
                     audioProcessor.setSerializedUiState(args[0].toString());
                 complete(true);
+            })
+        .withNativeFunction("stageon_listInstalledPlugins",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                const auto list = audioProcessor.getSampleEngine().getPluginHost().listInstalledPlugins();
+                juce::Array<juce::var> arr;
+                for (const auto& entry : list)
+                {
+                    auto* obj = new juce::DynamicObject();
+                    obj->setProperty("name", entry.name);
+                    obj->setProperty("format", entry.format);
+                    obj->setProperty("path", entry.path);
+                    arr.add(juce::var(obj));
+                }
+                complete(juce::JSON::toString(juce::var(arr)));
+            })
+        .withNativeFunction("stageon_getLoadedPlugins",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                const auto list = audioProcessor.getSampleEngine().getPluginHost().getLoadedPlugins();
+                juce::Array<juce::var> arr;
+                for (const auto& p : list)
+                {
+                    auto* obj = new juce::DynamicObject();
+                    obj->setProperty("id", p.id);
+                    obj->setProperty("name", p.name);
+                    obj->setProperty("manufacturer", p.manufacturer);
+                    obj->setProperty("format", p.format);
+                    obj->setProperty("path", p.path);
+                    obj->setProperty("bypassed", p.bypassed);
+                    obj->setProperty("mix", p.mix);
+                    obj->setProperty("hasEditor", p.hasEditor);
+                    arr.add(juce::var(obj));
+                }
+                complete(juce::JSON::toString(juce::var(arr)));
+            })
+        .withNativeFunction("stageon_loadPluginByPath",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto* res = new juce::DynamicObject();
+                if (args.size() < 1)
+                {
+                    res->setProperty("ok", false);
+                    res->setProperty("error", "Caminho de plugin nao informado.");
+                    complete(juce::JSON::toString(juce::var(res)));
+                    return;
+                }
+
+                juce::String err;
+                const auto info = audioProcessor.getSampleEngine().getPluginHost().loadPluginFromPath(
+                    args[0].toString(), err);
+                if (info.id.isEmpty())
+                {
+                    res->setProperty("ok", false);
+                    res->setProperty("error", err);
+                }
+                else
+                {
+                    res->setProperty("ok", true);
+                    auto* plug = new juce::DynamicObject();
+                    plug->setProperty("id", info.id);
+                    plug->setProperty("name", info.name);
+                    plug->setProperty("manufacturer", info.manufacturer);
+                    plug->setProperty("format", info.format);
+                    plug->setProperty("path", info.path);
+                    plug->setProperty("bypassed", info.bypassed);
+                    plug->setProperty("mix", info.mix);
+                    plug->setProperty("hasEditor", info.hasEditor);
+                    res->setProperty("plugin", juce::var(plug));
+                }
+                complete(juce::JSON::toString(juce::var(res)));
+            })
+        .withNativeFunction("stageon_pickPluginFile",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto* editorPtr = new juce::Component::SafePointer<StageOnAudioProcessorEditor>(this);
+                auto sharedComplete = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+#if JUCE_MAC
+                const juce::String pattern = "*.vst3;*.component";
+                const juce::String title = "Selecionar plugin VST3 ou Audio Unit (AU)";
+                const juce::File initialDir("/Library/Audio/Plug-Ins");
+#else
+                const juce::String pattern = "*.vst3";
+                const juce::String title = "Selecionar plugin VST3";
+                const juce::File initialDir("C:\\Program Files\\Common Files\\VST3");
+#endif
+                auto chooser = std::make_shared<juce::FileChooser>(title, initialDir, pattern);
+                const int flags = juce::FileBrowserComponent::openMode
+                                | juce::FileBrowserComponent::canSelectFiles
+                                | juce::FileBrowserComponent::canSelectDirectories;
+
+                chooser->launchAsync(flags, [chooser, editorPtr, sharedComplete](const juce::FileChooser& fc)
+                {
+                    std::unique_ptr<juce::Component::SafePointer<StageOnAudioProcessorEditor>> safeGuard(editorPtr);
+                    auto* res = new juce::DynamicObject();
+                    const auto picked = fc.getResult();
+                    if (picked == juce::File() || *safeGuard == nullptr)
+                    {
+                        res->setProperty("cancelled", true);
+                        res->setProperty("ok", false);
+                        (*sharedComplete)(juce::JSON::toString(juce::var(res)));
+                        return;
+                    }
+
+                    juce::String err;
+                    const auto info = (*safeGuard)->audioProcessor.getSampleEngine().getPluginHost().loadPluginFromPath(
+                        picked.getFullPathName(), err);
+                    if (info.id.isEmpty())
+                    {
+                        res->setProperty("ok", false);
+                        res->setProperty("error", err);
+                    }
+                    else
+                    {
+                        res->setProperty("ok", true);
+                        auto* plug = new juce::DynamicObject();
+                        plug->setProperty("id", info.id);
+                        plug->setProperty("name", info.name);
+                        plug->setProperty("manufacturer", info.manufacturer);
+                        plug->setProperty("format", info.format);
+                        plug->setProperty("path", info.path);
+                        plug->setProperty("bypassed", info.bypassed);
+                        plug->setProperty("mix", info.mix);
+                        plug->setProperty("hasEditor", info.hasEditor);
+                        res->setProperty("plugin", juce::var(plug));
+                    }
+                    (*sharedComplete)(juce::JSON::toString(juce::var(res)));
+                });
+            })
+        .withNativeFunction("stageon_removePlugin",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                bool ok = false;
+                if (args.size() >= 1)
+                    ok = audioProcessor.getSampleEngine().getPluginHost().removePlugin(args[0].toString());
+                complete(ok);
+            })
+        .withNativeFunction("stageon_setPluginParams",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                bool ok = false;
+                if (args.size() >= 3)
+                    ok = audioProcessor.getSampleEngine().getPluginHost().setPluginParams(
+                        args[0].toString(),
+                        static_cast<bool>(args[1]),
+                        static_cast<float>(args[2]));
+                complete(ok);
+            })
+        .withNativeFunction("stageon_openPluginEditor",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto* res = new juce::DynamicObject();
+                juce::String err;
+                const bool ok = args.size() >= 1
+                    && audioProcessor.getSampleEngine().getPluginHost().openPluginEditor(args[0].toString(), err);
+                res->setProperty("ok", ok);
+                if (!ok)
+                    res->setProperty("error", err);
+                complete(juce::JSON::toString(juce::var(res)));
+            })
+        .withNativeFunction("stageon_serializePluginRack",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                complete(audioProcessor.getSampleEngine().getPluginHost().serializeStateJson());
+            })
+        .withNativeFunction("stageon_restorePluginRack",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto* res = new juce::DynamicObject();
+                juce::String err;
+                const bool ok = args.size() >= 1
+                    && audioProcessor.getSampleEngine().getPluginHost().restoreStateJson(args[0].toString(), err);
+                res->setProperty("ok", ok);
+                if (!ok && err.isNotEmpty())
+                    res->setProperty("error", err);
+                complete(juce::JSON::toString(juce::var(res)));
             });
 
 #if JUCE_WINDOWS

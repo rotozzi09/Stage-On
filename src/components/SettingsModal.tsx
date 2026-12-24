@@ -1,6 +1,23 @@
-import React from 'react';
-import { AudioSettingsState, ChannelState, ConnectedMidiDevice } from '../types';
-import { X, Cpu, HardDrive, Usb, RefreshCw, Sliders } from 'lucide-react';
+import React, { useRef } from 'react';
+import {
+  AudioSettingsState,
+  ChannelState,
+  ConnectedMidiDevice,
+  PerformanceSettingsState,
+} from '../types';
+import {
+  X,
+  Cpu,
+  HardDrive,
+  Usb,
+  RefreshCw,
+  Sliders,
+  Gauge,
+  Download,
+  Upload,
+  AlertOctagon,
+  RotateCcw,
+} from 'lucide-react';
 
 const CHANNEL_LETTERS: Record<string, string> = {
   ch1: 'S',
@@ -17,6 +34,11 @@ interface SettingsModalProps {
   onClose: () => void;
   audioSettings: AudioSettingsState;
   onUpdateAudioSettings: (updated: AudioSettingsState) => void;
+  performanceSettings: PerformanceSettingsState;
+  onUpdatePerformanceSettings: (updated: PerformanceSettingsState) => void;
+  onPanic: () => void;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
   channels: ChannelState[];
   onUpdateChannel: (updated: ChannelState) => void;
   midiDevices: ConnectedMidiDevice[];
@@ -31,6 +53,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   audioSettings,
   onUpdateAudioSettings,
+  performanceSettings,
+  onUpdatePerformanceSettings,
+  onPanic,
+  onExportBackup,
+  onImportBackup,
   channels,
   onUpdateChannel,
   midiDevices,
@@ -39,19 +66,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   midiAccessStatus,
   onRefreshMidi,
 }) => {
+  const tapTimesRef = useRef<number[]>([]);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
   if (!isOpen) return null;
 
   const connectedControllers = midiDevices.filter((d) => d.state === 'connected');
+  const eq = performanceSettings.masterEq;
+
+  const handleTapTempo = () => {
+    const now = performance.now();
+    const recent = tapTimesRef.current.filter((t) => now - t < 2500);
+    recent.push(now);
+    tapTimesRef.current = recent.slice(-6);
+    if (tapTimesRef.current.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < tapTimesRef.current.length; i++) {
+        sum += tapTimesRef.current[i] - tapTimesRef.current[i - 1];
+      }
+      const avgMs = sum / (tapTimesRef.current.length - 1);
+      if (avgMs > 180) {
+        const nextBpm = Math.max(40, Math.min(240, Math.round(60000 / avgMs)));
+        onUpdatePerformanceSettings({ ...performanceSettings, bpm: nextBpm });
+      }
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 select-none">
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onImportBackup(f);
+          e.target.value = '';
+        }}
+      />
+
       <div className="bg-[#070f1e] border border-white/[0.12] rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-[#050b16] border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
             <Cpu className="w-5 h-5 text-cyan-400" />
             <span className="font-bold text-slate-100 text-sm tracking-wide">
-              Configurações de Controladores, Canais MIDI & Áudio
+              Configurações de Palco, MIDI, EQ Master & Áudio
             </span>
           </div>
           <button
@@ -65,7 +126,143 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-5 overflow-y-auto fluid-scroll space-y-5 text-slate-300 text-xs">
-          {/* 1. Connected MIDI Controllers */}
+          {/* 1. Performance: BPM / Tap Tempo, Sync, Panic & 3-Band Master EQ */}
+          <div className="space-y-3.5 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-cyan-300 font-bold">
+                <Gauge className="w-4 h-4" />
+                <span>Palco: BPM, Sincronia, EQ Master & Panic</span>
+              </div>
+              <button
+                type="button"
+                onClick={onPanic}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/35 border border-red-400/45 text-red-200 text-[11px] font-bold transition-colors cursor-pointer"
+                title="Silencia todas as notas presas e solta o pedal sustain imediatamente"
+              >
+                <AlertOctagon className="w-3.5 h-3.5" />
+                <span>Panic (All Notes Off)</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 bg-[#050b16] p-3 rounded-lg border border-white/[0.07]">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400 font-mono">BPM</span>
+                <input
+                  type="number"
+                  min={40}
+                  max={240}
+                  value={performanceSettings.bpm}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      onUpdatePerformanceSettings({
+                        ...performanceSettings,
+                        bpm: Math.max(40, Math.min(240, Math.round(v))),
+                      });
+                    }
+                  }}
+                  className="w-16 bg-[#0b1424] text-cyan-200 border border-white/[0.14] rounded-md px-2 py-1 text-xs font-mono font-bold text-center focus:outline-none focus:border-cyan-400/60"
+                />
+                <button
+                  type="button"
+                  onClick={handleTapTempo}
+                  className="px-3 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 text-[11px] font-bold tracking-wider cursor-pointer active:scale-95 transition-all"
+                >
+                  TAP
+                </button>
+              </div>
+
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={performanceSettings.syncDelayToBpm}
+                  onChange={(e) =>
+                    onUpdatePerformanceSettings({
+                      ...performanceSettings,
+                      syncDelayToBpm: e.target.checked,
+                    })
+                  }
+                  className="accent-cyan-400 cursor-pointer"
+                />
+                <span>Sincronizar Delay ao BPM</span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={performanceSettings.syncMagic1ToBpm}
+                  onChange={(e) =>
+                    onUpdatePerformanceSettings({
+                      ...performanceSettings,
+                      syncMagic1ToBpm: e.target.checked,
+                    })
+                  }
+                  className="accent-amber-400 cursor-pointer"
+                />
+                <span>Sincronizar Magic FX 1</span>
+              </label>
+            </div>
+
+            {/* 3-Band Master EQ */}
+            <div className="bg-[#050b16] p-3 rounded-lg border border-white/[0.07] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-slate-200">
+                  EQ Master (3 Bandas)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdatePerformanceSettings({
+                      ...performanceSettings,
+                      masterEq: { lowDb: 0, midDb: 0, highDb: 0 },
+                    })
+                  }
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[10px] text-slate-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
+                {[
+                  { key: 'lowDb' as const, label: 'GRAVE · 160 Hz', value: eq.lowDb },
+                  { key: 'midDb' as const, label: 'MÉDIO · 1 kHz', value: eq.midDb },
+                  { key: 'highDb' as const, label: 'AGUDO · 5.5 kHz', value: eq.highDb },
+                ].map((band) => (
+                  <div key={band.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-slate-400">{band.label}</span>
+                      <span className={band.value === 0 ? 'text-slate-300' : 'text-cyan-300 font-bold'}>
+                        {band.value > 0 ? `+${band.value.toFixed(1)}` : band.value.toFixed(1)} dB
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      value={band.value}
+                      onChange={(e) =>
+                        onUpdatePerformanceSettings({
+                          ...performanceSettings,
+                          masterEq: { ...eq, [band.key]: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-400 pt-0.5">
+              <span>
+                Expressões MIDI nativas ativas: <strong className="text-slate-200">Sustain (CC64)</strong> · <strong className="text-slate-200">Modulation (CC1)</strong> · <strong className="text-slate-200">Expressão (CC11)</strong> · <strong className="text-slate-200">Pitch Bend (±2 st)</strong>
+              </span>
+            </div>
+          </div>
+
+          {/* 2. Connected MIDI Controllers */}
           <div className="space-y-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-cyan-300 font-bold">
@@ -142,7 +339,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
-          {/* 2. MIDI Channel Routing per Channel Card */}
+          {/* 3. MIDI Channel Routing per Channel Card */}
           <div className="space-y-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-cyan-300 font-bold">
@@ -202,7 +399,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Audio Device Settings */}
+          {/* 4. Audio Device Settings */}
           <div className="space-y-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
             <div className="flex items-center gap-2 text-cyan-300 font-bold">
               <HardDrive className="w-4 h-4" />
@@ -264,6 +461,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <option value={1024}>1024 samples</option>
                 </select>
               </div>
+            </div>
+          </div>
+
+          {/* 5. Backup & Restore (Presets, MIDI Learn, BPM, EQ, VST3/AU Rack) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
+            <div>
+              <div className="text-cyan-300 font-bold text-xs">Backup completo (Windows ↔ macOS)</div>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                Exporta ou importa Presets (1–8), mapeamentos MIDI, BPM, EQ Master e estado do rack VST3/AU.
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onExportBackup}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[11px] font-bold cursor-pointer transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exportar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupInputRef.current?.click()}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-slate-100 text-[11px] font-bold cursor-pointer transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Importar</span>
+              </button>
             </div>
           </div>
         </div>
