@@ -999,5 +999,13 @@ html[data-theme="cartoon"] [data-channel-card] .timbre-step-btn:hover:not(:disab
   background-color: #fef08a !important;
 }
 
+html[data-theme="cartoon"] [data-channel-card] .octave-layer-readout {
+  color: #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] .octave-layer-readout.text-emerald-300 {
+  color: #047857 !important;
+}
+
 /* Build Sync Timestamp: Thu Dec 24 10:40:17 PM UTC 2026 */
 /* Force sync icon fix Thu Dec 24 11:02:26 PM UTC 2026 */

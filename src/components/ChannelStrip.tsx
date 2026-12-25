@@ -2,7 +2,6 @@ import React, { useRef, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, ChevronUp, ChevronDown, Check } from 'lucide-react';
 import { ChannelState, KnobTarget, TimbreFileEntry, TIMBRE_CATEGORIES } from '../types';
-import { FxFocusIcon } from './Icons';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
 import { noteNameToMidi } from '../utils/midiNotes';
@@ -867,7 +866,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             if (!effectivePower) return;
             onSelectFx(channel.id);
           }}
-          className={`relative h-[28px] rounded-[7px] flex items-center justify-center border transition-all ${
+          className={`relative h-[28px] rounded-[7px] text-[10.5px] font-semibold tracking-wider flex items-center justify-center border transition-all ${
             isFxSelected && effectivePower
               ? 'text-white border-white/40'
               : channel.vst3Enabled && effectivePower
@@ -888,7 +887,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               : 'Abrir Layer FX & Editor'
           }
         >
-          <FxFocusIcon className="w-4 h-4" />
+          FX
           {channel.vst3Enabled && effectivePower && (
             <span
               aria-hidden="true"
@@ -897,50 +896,105 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           )}
         </button>
 
-        {/* Row 2: D (Dobrar Oitava) positioned directly underneath S */}
-        <div aria-hidden="true" />
-        <MidiMappable
-          controlId={`ch:${channel.id}:plusOctave`}
-          label={`${CHANNEL_LETTERS[channel.id] || channel.id} · Dobrar Oitava`}
-          kind="toggle"
-          badgeClassName="-top-2 -right-1"
-        >
-          <button
-            type="button"
-            disabled={!effectivePower && !midiLearnActive}
-            onClick={() => {
-              if (!effectivePower) return;
-              const currentShift =
-                typeof channel.plusOctaveShift === 'number' && channel.plusOctaveShift !== 0
-                  ? channel.plusOctaveShift
-                  : 1;
-              onUpdate({
-                ...channel,
-                plusOctave: !channel.plusOctave,
-                plusOctaveShift: currentShift,
-              });
-            }}
-            className={`relative w-full h-[24px] rounded-[7px] text-[10.5px] font-semibold border transition-all ${
-              channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0 && effectivePower
-                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/55'
-                : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
-            }`}
-            title={
-              channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0
-                ? `Dobrar Oitava ativo (${(channel.plusOctaveShift ?? 1) > 0 ? `+${channel.plusOctaveShift ?? 1}` : channel.plusOctaveShift ?? 1} oitava somada à nota original)`
-                : 'Dobrar Oitava (clique para somar uma oitava acima ou abaixo)'
-            }
-          >
-            D
-            {channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0 && effectivePower && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)] ring-1 ring-black/30"
-              />
-            )}
-          </button>
-        </MidiMappable>
-        <div aria-hidden="true" />
+        {/* Row 2: D (Dobrar Oitava) below S + stacked arrows & octave readout next to D */}
+        {(() => {
+          const octShift =
+            typeof channel.plusOctaveShift === 'number' && channel.plusOctaveShift !== 0
+              ? channel.plusOctaveShift
+              : 1;
+          const decShift = octShift === 1 ? -1 : Math.max(-3, octShift - 1);
+          const incShift = octShift === -1 ? 1 : Math.min(3, octShift + 1);
+          const octLabel = octShift > 0 ? `+${octShift}` : `${octShift}`;
+          const isDobrarActive = Boolean(channel.plusOctave) && effectivePower;
+
+          return (
+            <>
+              <div aria-hidden="true" />
+              <MidiMappable
+                controlId={`ch:${channel.id}:plusOctave`}
+                label={`${CHANNEL_LETTERS[channel.id] || channel.id} · Dobrar Oitava`}
+                kind="toggle"
+                badgeClassName="-top-2 -right-1"
+              >
+                <button
+                  type="button"
+                  disabled={!effectivePower && !midiLearnActive}
+                  onClick={() => {
+                    if (!effectivePower) return;
+                    onUpdate({
+                      ...channel,
+                      plusOctave: !channel.plusOctave,
+                      plusOctaveShift: octShift,
+                    });
+                  }}
+                  className={`relative w-full h-[26px] rounded-[7px] text-[10.5px] font-semibold border transition-all ${
+                    isDobrarActive
+                      ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/55'
+                      : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
+                  }`}
+                  title={
+                    isDobrarActive
+                      ? `Dobrar Oitava ativo (${octLabel} oitava somada à nota original)`
+                      : 'Dobrar Oitava (clique para somar uma oitava acima ou abaixo)'
+                  }
+                >
+                  D
+                  {isDobrarActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)] ring-1 ring-black/30"
+                    />
+                  )}
+                </button>
+              </MidiMappable>
+
+              {/* Stacked arrows matching timbre switcher + single active octave legend */}
+              <div className="flex items-center justify-start gap-1 h-[26px]">
+                <div className="flex flex-col items-center justify-center gap-[2px]">
+                  <button
+                    type="button"
+                    disabled={!effectivePower || octShift >= 3}
+                    onClick={() => {
+                      if (!effectivePower) return;
+                      onUpdate({ ...channel, plusOctaveShift: incShift });
+                    }}
+                    className="timbre-step-btn h-[12px] w-[16px] rounded-[4px] flex items-center justify-center bg-black/45 hover:bg-black/75 border border-white/20 text-white/85 hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    title="Aumentar 1 oitava somada"
+                    aria-label="Aumentar 1 oitava somada"
+                  >
+                    <ChevronUp className="w-2.5 h-2.5 stroke-[1.9]" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!effectivePower || octShift <= -3}
+                    onClick={() => {
+                      if (!effectivePower) return;
+                      onUpdate({ ...channel, plusOctaveShift: decShift });
+                    }}
+                    className="timbre-step-btn h-[12px] w-[16px] rounded-[4px] flex items-center justify-center bg-black/45 hover:bg-black/75 border border-white/20 text-white/85 hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    title="Diminuir 1 oitava somada"
+                    aria-label="Diminuir 1 oitava somada"
+                  >
+                    <ChevronDown className="w-2.5 h-2.5 stroke-[1.9]" />
+                  </button>
+                </div>
+
+                <span
+                  onClick={() => {
+                    if (!effectivePower) return;
+                    onUpdate({ ...channel, plusOctaveShift: 1 });
+                  }}
+                  className={`octave-layer-readout text-[10.5px] font-mono font-bold tabular-nums leading-none select-none cursor-pointer ${
+                    isDobrarActive ? 'text-emerald-300' : 'text-slate-300'
+                  }`}
+                  title={`Oitava selecionada: ${octLabel} (clique para voltar a +1)`}
+                >
+                  {octLabel}
+                </span>
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       {/* Main Vertical Fader + dB Scale + Real Dual Stereo Meter */}
