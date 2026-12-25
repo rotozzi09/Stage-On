@@ -62,15 +62,13 @@ juce_add_plugin(StageOn
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${STAGEON_FORMATS}
     PRODUCT_NAME "Stage On"
-    ICON "Resources/app_icon.ico"
-    ICON_SMALL "Resources/app_icon.ico"
-    ICON_LARGE "Resources/app_icon.ico"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon_big.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon_small.png"
     ${STAGEON_EXTRA_PLUGIN_ARGS}
 )
 
 target_sources(StageOn
     PRIVATE
-        Resources/app_icon.ico
         Source/PluginProcessor.h
         Source/PluginProcessor.cpp
         Source/PluginEditor.h
