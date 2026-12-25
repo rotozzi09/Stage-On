@@ -1777,6 +1777,14 @@ export default function App() {
           if (prop === 'solo') {
             return isEdge ? { ...ch, solo: !ch.solo } : ch;
           }
+          if (prop === 'plusOctave') {
+            if (!isEdge) return ch;
+            const shift =
+              typeof ch.plusOctaveShift === 'number' && ch.plusOctaveShift !== 0
+                ? ch.plusOctaveShift
+                : 1;
+            return { ...ch, plusOctave: !ch.plusOctave, plusOctaveShift: shift };
+          }
           if (prop === 'vst3Enabled') {
             return isEdge ? { ...ch, vst3Enabled: !(ch.vst3Enabled ?? false) } : ch;
           }

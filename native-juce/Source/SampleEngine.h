@@ -281,7 +281,8 @@ private:
                                int midiNoteForOff,
                                int pitchMidiNote,
                                float velocity01,
-                               const std::shared_ptr<const LoadedInstrument>& instrument);
+                               const std::shared_ptr<const LoadedInstrument>& instrument,
+                               bool retriggerExisting = true);
     Voice* allocateVoiceSlot();
     void applyChannelDspParams(int ch);
     void updateMasterEqCoeffs();

@@ -1095,7 +1095,8 @@ void SampleEngine::spawnInstrumentVoices(int channelIndex,
                                          int midiNoteForOff,
                                          int pitchMidiNote,
                                          float velocity01,
-                                         const std::shared_ptr<const LoadedInstrument>& instrument)
+                                         const std::shared_ptr<const LoadedInstrument>& instrument,
+                                         bool retriggerExisting)
 {
     if (!instrument || instrument->zones.empty())
         return;
@@ -1104,18 +1105,21 @@ void SampleEngine::spawnInstrumentVoices(int channelIndex,
     const int clampedNote = std::clamp(pitchMidiNote, 0, 127);
     const int gen = presetGeneration.load(std::memory_order_relaxed);
 
-    // Retrigger same note cleanly inside current generation
-    for (auto& existing : voices)
+    // Retrigger same note cleanly inside current generation (only for the primary trigger, not extra octave layers)
+    if (retriggerExisting)
     {
-        if (existing.active && !existing.isDrum
-            && existing.generation == gen
-            && existing.channelIndex == channelIndex
-            && existing.midiNote == midiNoteForOff)
+        for (auto& existing : voices)
         {
-            existing.stage = EnvStage::Release;
-            existing.releaseCoeff = std::min(
-                0.999995f,
-                static_cast<float>(std::exp(-6.907755278982137 / std::max(1.0, currentSampleRate * 0.035))));
+            if (existing.active && !existing.isDrum
+                && existing.generation == gen
+                && existing.channelIndex == channelIndex
+                && existing.midiNote == midiNoteForOff)
+            {
+                existing.stage = EnvStage::Release;
+                existing.releaseCoeff = std::min(
+                    0.999995f,
+                    static_cast<float>(std::exp(-6.907755278982137 / std::max(1.0, currentSampleRate * 0.035))));
+            }
         }
     }
 
@@ -1213,12 +1217,12 @@ void SampleEngine::noteOnChannel(int channelIndex, int midiNote, float velocity0
         return;
 
     const int playedMidi = std::clamp(midiNote + cfg.octave * 12 + cfg.transpose, 0, 127);
-    spawnInstrumentVoices(channelIndex, midiNote, playedMidi, velocity01, inst);
+    spawnInstrumentVoices(channelIndex, midiNote, playedMidi, velocity01, inst, true);
     if (cfg.plusOctave && cfg.plusOctaveShift != 0)
     {
         const int layerMidi = playedMidi + cfg.plusOctaveShift * 12;
         if (layerMidi >= 0 && layerMidi <= 127)
-            spawnInstrumentVoices(channelIndex, midiNote, layerMidi, velocity01, inst);
+            spawnInstrumentVoices(channelIndex, midiNote, layerMidi, velocity01, inst, false);
     }
 }
 
@@ -1269,12 +1273,12 @@ void SampleEngine::handleIncomingMidiNoteOn(int midiChannel, int midiNote, float
             continue;
 
         const int playedMidi = std::clamp(midiNote + c.octave * 12 + c.transpose, 0, 127);
-        spawnInstrumentVoices(i, midiNote, playedMidi, velocity01, inst);
+        spawnInstrumentVoices(i, midiNote, playedMidi, velocity01, inst, true);
         if (c.plusOctave && c.plusOctaveShift != 0)
         {
             const int layerMidi = playedMidi + c.plusOctaveShift * 12;
             if (layerMidi >= 0 && layerMidi <= 127)
-                spawnInstrumentVoices(i, midiNote, layerMidi, velocity01, inst);
+                spawnInstrumentVoices(i, midiNote, layerMidi, velocity01, inst, false);
         }
     }
 }

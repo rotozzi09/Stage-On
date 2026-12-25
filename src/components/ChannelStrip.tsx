@@ -805,9 +805,9 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         />
       </div>
 
-      {/* M | S | FX Button Row */}
+      {/* M | S | FX Button Row + D (Dobrar Oitava) directly below S */}
       <div
-        className={`grid grid-cols-3 gap-1.5 px-2.5 pt-2.5 pb-2 shrink-0 ${
+        className={`grid grid-cols-3 gap-x-1.5 gap-y-1.5 px-2.5 pt-2.5 pb-1.5 shrink-0 ${
           !effectivePower ? `${!midiLearnActive ? 'pointer-events-none ' : ''}opacity-45` : ''
         }`}
       >
@@ -824,7 +824,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               if (!effectivePower) return;
               onUpdate({ ...channel, mute: !channel.mute });
             }}
-            className={`w-full h-[30px] rounded-[7px] text-[11px] font-semibold border transition-all ${
+            className={`w-full h-[28px] rounded-[7px] text-[11px] font-semibold border transition-all ${
               channel.mute
                 ? 'bg-red-500/85 text-white border-red-300/80 shadow-[0_0_12px_rgba(239,68,68,0.5)]'
                 : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
@@ -848,25 +848,15 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               if (!effectivePower) return;
               onUpdate({ ...channel, solo: !channel.solo });
             }}
-            className={`relative w-full h-[30px] rounded-[7px] text-[11px] font-semibold border transition-all ${
+            className={`relative w-full h-[28px] rounded-[7px] text-[11px] font-semibold border transition-all ${
               channel.solo
                 ? 'text-slate-950 border-white/60 shadow-[0_0_12px_rgba(255,255,255,0.35)]'
                 : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
             }`}
             style={channel.solo && effectivePower ? { backgroundColor: accent.primary } : undefined}
-            title={
-              channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0
-                ? `Solo (Oitava ${(channel.plusOctaveShift ?? 1) > 0 ? `+${channel.plusOctaveShift ?? 1}` : channel.plusOctaveShift ?? 1} somada)`
-                : 'Solo'
-            }
+            title="Solo"
           >
             S
-            {channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0 && effectivePower && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)] ring-1 ring-black/30"
-              />
-            )}
           </button>
         </MidiMappable>
 
@@ -877,7 +867,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             if (!effectivePower) return;
             onSelectFx(channel.id);
           }}
-          className={`relative h-[30px] rounded-[7px] flex items-center justify-center border transition-all ${
+          className={`relative h-[28px] rounded-[7px] flex items-center justify-center border transition-all ${
             isFxSelected && effectivePower
               ? 'text-white border-white/40'
               : channel.vst3Enabled && effectivePower
@@ -906,6 +896,51 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             />
           )}
         </button>
+
+        {/* Row 2: D (Dobrar Oitava) positioned directly underneath S */}
+        <div aria-hidden="true" />
+        <MidiMappable
+          controlId={`ch:${channel.id}:plusOctave`}
+          label={`${CHANNEL_LETTERS[channel.id] || channel.id} · Dobrar Oitava`}
+          kind="toggle"
+          badgeClassName="-top-2 -right-1"
+        >
+          <button
+            type="button"
+            disabled={!effectivePower && !midiLearnActive}
+            onClick={() => {
+              if (!effectivePower) return;
+              const currentShift =
+                typeof channel.plusOctaveShift === 'number' && channel.plusOctaveShift !== 0
+                  ? channel.plusOctaveShift
+                  : 1;
+              onUpdate({
+                ...channel,
+                plusOctave: !channel.plusOctave,
+                plusOctaveShift: currentShift,
+              });
+            }}
+            className={`relative w-full h-[24px] rounded-[7px] text-[10.5px] font-semibold border transition-all ${
+              channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0 && effectivePower
+                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/55'
+                : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
+            }`}
+            title={
+              channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0
+                ? `Dobrar Oitava ativo (${(channel.plusOctaveShift ?? 1) > 0 ? `+${channel.plusOctaveShift ?? 1}` : channel.plusOctaveShift ?? 1} oitava somada à nota original)`
+                : 'Dobrar Oitava (clique para somar uma oitava acima ou abaixo)'
+            }
+          >
+            D
+            {channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0 && effectivePower && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)] ring-1 ring-black/30"
+              />
+            )}
+          </button>
+        </MidiMappable>
+        <div aria-hidden="true" />
       </div>
 
       {/* Main Vertical Fader + dB Scale + Real Dual Stereo Meter */}
