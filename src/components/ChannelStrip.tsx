@@ -398,6 +398,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         splitHi: noteNameToMidi(channel.splitHi),
         octave: channel.octave ?? 0,
         plusOctave: channel.plusOctave ?? false,
+        plusOctaveShift: channel.plusOctaveShift ?? 1,
         transpose: channel.transpose ?? 0,
         vst3Enabled: channel.vst3Enabled ?? false,
         vst3Send: channel.vst3Send ?? 1,
@@ -415,6 +416,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     channel.splitHi,
     channel.octave,
     channel.plusOctave,
+    channel.plusOctaveShift,
     channel.transpose,
     channel.volume,
     channel.pan,
@@ -852,10 +854,14 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
                 : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
             }`}
             style={channel.solo && effectivePower ? { backgroundColor: accent.primary } : undefined}
-            title={channel.plusOctave ? 'Solo (+1 Oitava ativo)' : 'Solo'}
+            title={
+              channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0
+                ? `Solo (Oitava ${(channel.plusOctaveShift ?? 1) > 0 ? `+${channel.plusOctaveShift ?? 1}` : channel.plusOctaveShift ?? 1} somada)`
+                : 'Solo'
+            }
           >
             S
-            {channel.plusOctave && effectivePower && (
+            {channel.plusOctave && (channel.plusOctaveShift ?? 1) !== 0 && effectivePower && (
               <span
                 aria-hidden="true"
                 className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)] ring-1 ring-black/30"

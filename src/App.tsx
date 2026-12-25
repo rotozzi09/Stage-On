@@ -99,6 +99,7 @@ const createEmptyChannel = (index: number): ChannelState => ({
   pan: 0,
   octave: 0,
   plusOctave: false,
+  plusOctaveShift: 1,
   transpose: 0,
   splitLo: 'C1',
   splitHi: 'G6',
@@ -184,6 +185,10 @@ const cloneChannels = (list: ChannelState[]): ChannelState[] =>
   list.slice(0, 7).map((c) => ({
     ...c,
     plusOctave: Boolean(c.plusOctave),
+    plusOctaveShift:
+      typeof c.plusOctaveShift === 'number' && c.plusOctaveShift !== 0
+        ? Math.max(-3, Math.min(3, Math.round(c.plusOctaveShift)))
+        : 1,
     vst3Enabled: c.vst3Enabled ?? false,
     vst3Send: typeof c.vst3Send === 'number' ? c.vst3Send : 1,
     fxChain: {
