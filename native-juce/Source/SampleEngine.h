@@ -32,6 +32,7 @@ struct ChannelConfig
     int splitLo = 21;
     int splitHi = 108;
     int octave = 0;
+    bool plusOctave = false;
     int transpose = 0;
     bool fxEnabled = true;
     int mod1Type = 1;           // 0=rm, 1=trem, 2=apan, 3=awah, 4=wah, 5=pump

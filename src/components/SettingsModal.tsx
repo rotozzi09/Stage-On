@@ -17,6 +17,8 @@ import {
   Upload,
   AlertOctagon,
   RotateCcw,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import { FxKnob } from './FxKnob';
 
@@ -359,15 +361,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2">
               {channels.map((ch) => {
                 const letter = CHANNEL_LETTERS[ch.id] || ch.id.toUpperCase();
                 const label =
                   ch.presetName === 'Vazio' && ch.name === letter ? 'Vazio' : ch.name;
+                const oct = ch.octave ?? 0;
+                const plusOct = Boolean(ch.plusOctave);
                 return (
                   <div
                     key={ch.id}
-                    className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg bg-[#050b16] border border-white/[0.07]"
+                    className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 rounded-lg bg-[#050b16] border border-white/[0.07]"
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <span className="w-6 h-6 rounded-md bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[11px] font-extrabold text-white shrink-0">
@@ -383,24 +387,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     </div>
 
-                    <select
-                      value={ch.midiChannel}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        onUpdateChannel({
-                          ...ch,
-                          midiChannel: val === 'omni' ? 'omni' : Number(val),
-                        });
-                      }}
-                      className="bg-[#0b1424] text-cyan-200 border border-white/[0.12] rounded-md px-2 py-1 text-[11px] font-mono cursor-pointer shrink-0"
-                    >
-                      <option value="omni">Omni</option>
-                      {Array.from({ length: 16 }, (_, i) => i + 1).map((num) => (
-                        <option key={num} value={num}>
-                          Ch {num}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {/* +1 Oitava checkbox toggle */}
+                      <label
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-all whitespace-nowrap ${
+                          plusOct
+                            ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.22)]'
+                            : 'bg-[#0b1424] border-white/[0.12] text-slate-300 hover:border-white/[0.24]'
+                        }`}
+                        title="Ao marcar, cada tecla tocada também toca 1 oitava acima"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={plusOct}
+                          onChange={(e) =>
+                            onUpdateChannel({
+                              ...ch,
+                              plusOctave: e.target.checked,
+                            })
+                          }
+                          className="accent-emerald-400 rounded cursor-pointer"
+                        />
+                        <span>+1 Oitava</span>
+                      </label>
+
+                      {/* Octave Shift Arrows (-1 / +1 octave) */}
+                      <div
+                        className="flex items-center rounded-md bg-[#0b1424] border border-white/[0.12] overflow-hidden"
+                        title="Ajustar oitava do canal (-3 a +3)"
+                      >
+                        <button
+                          type="button"
+                          disabled={oct <= -3}
+                          onClick={() =>
+                            onUpdateChannel({
+                              ...ch,
+                              octave: Math.max(-3, oct - 1),
+                            })
+                          }
+                          className="px-1.5 py-1 text-slate-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          title="Diminuir 1 oitava"
+                          aria-label={`Diminuir 1 oitava no canal ${letter}`}
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateChannel({ ...ch, octave: 0 })}
+                          className={`min-w-[30px] px-1 py-1 text-[10.5px] font-mono font-bold tabular-nums border-x border-white/[0.1] transition-colors cursor-pointer ${
+                            oct !== 0 ? 'text-cyan-300 bg-cyan-500/10' : 'text-slate-400 hover:text-white'
+                          }`}
+                          title="Oitava atual (clique para zerar em 0)"
+                        >
+                          {oct > 0 ? `+${oct}` : oct}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={oct >= 3}
+                          onClick={() =>
+                            onUpdateChannel({
+                              ...ch,
+                              octave: Math.min(3, oct + 1),
+                            })
+                          }
+                          className="px-1.5 py-1 text-slate-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          title="Aumentar 1 oitava"
+                          aria-label={`Aumentar 1 oitava no canal ${letter}`}
+                        >
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <select
+                        value={ch.midiChannel}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          onUpdateChannel({
+                            ...ch,
+                            midiChannel: val === 'omni' ? 'omni' : Number(val),
+                          });
+                        }}
+                        className="bg-[#0b1424] text-cyan-200 border border-white/[0.12] rounded-md px-2 py-1 text-[11px] font-mono cursor-pointer shrink-0"
+                      >
+                        <option value="omni">Omni</option>
+                        {Array.from({ length: 16 }, (_, i) => i + 1).map((num) => (
+                          <option key={num} value={num}>
+                            Ch {num}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 );
               })}

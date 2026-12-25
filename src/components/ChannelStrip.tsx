@@ -397,6 +397,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         splitLo: noteNameToMidi(channel.splitLo),
         splitHi: noteNameToMidi(channel.splitHi),
         octave: channel.octave ?? 0,
+        plusOctave: channel.plusOctave ?? false,
         transpose: channel.transpose ?? 0,
         vst3Enabled: channel.vst3Enabled ?? false,
         vst3Send: channel.vst3Send ?? 1,
@@ -413,6 +414,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     channel.splitLo,
     channel.splitHi,
     channel.octave,
+    channel.plusOctave,
     channel.transpose,
     channel.volume,
     channel.pan,
@@ -844,15 +846,21 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               if (!effectivePower) return;
               onUpdate({ ...channel, solo: !channel.solo });
             }}
-            className={`w-full h-[30px] rounded-[7px] text-[11px] font-semibold border transition-all ${
+            className={`relative w-full h-[30px] rounded-[7px] text-[11px] font-semibold border transition-all ${
               channel.solo
                 ? 'text-slate-950 border-white/60 shadow-[0_0_12px_rgba(255,255,255,0.35)]'
                 : 'bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border-white/[0.09]'
             }`}
             style={channel.solo && effectivePower ? { backgroundColor: accent.primary } : undefined}
-            title="Solo"
+            title={channel.plusOctave ? 'Solo (+1 Oitava ativo)' : 'Solo'}
           >
             S
+            {channel.plusOctave && effectivePower && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.95)] ring-1 ring-black/30"
+              />
+            )}
           </button>
         </MidiMappable>
 

@@ -358,6 +358,7 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     cfg.splitLo = getIntProp(parsed, "splitLo", 21);
                     cfg.splitHi = getIntProp(parsed, "splitHi", 108);
                     cfg.octave = getIntProp(parsed, "octave", 0);
+                    cfg.plusOctave = getBoolProp(parsed, "plusOctave", false);
                     cfg.transpose = getIntProp(parsed, "transpose", 0);
                     cfg.fxEnabled = getBoolProp(parsed, "fxEnabled", true);
                     cfg.mod1Type = parseMod1Type(getStringProp(parsed, "mod1Type", "trem"));

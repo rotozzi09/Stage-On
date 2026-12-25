@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChannelState } from '../types';
-import { X } from 'lucide-react';
+import { X, ChevronUp, ChevronDown } from 'lucide-react';
 import { FxFocusIcon } from './Icons';
 import { FxKnob } from './FxKnob';
 import { MidiMappable } from '../MidiLearnContext';
@@ -250,6 +250,80 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
               Ative para enviar apenas este canal aos plugins VST3 / AU
             </span>
           )}
+
+          <div className="h-4 w-px bg-white/[0.1] mx-0.5 hidden sm:block" />
+
+          {/* +1 Oitava Layer Toggle */}
+          <label
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-all whitespace-nowrap ${
+              channel.plusOctave
+                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.22)]'
+                : 'bg-white/[0.06] border-white/[0.14] text-slate-300 hover:border-white/[0.28]'
+            }`}
+            title="Ao marcar, cada tecla tocada também toca 1 oitava acima"
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(channel.plusOctave)}
+              onChange={(e) =>
+                onUpdateChannel({
+                  ...channel,
+                  plusOctave: e.target.checked,
+                })
+              }
+              className="accent-emerald-400 rounded cursor-pointer"
+            />
+            <span>+1 Oitava</span>
+          </label>
+
+          {/* Octave Shift Arrows (-1 / +1 octave) */}
+          <div
+            className="flex items-center rounded-md bg-[#050b16] border border-white/[0.14] overflow-hidden shrink-0"
+            title="Ajustar oitava do canal (-3 a +3)"
+          >
+            <button
+              type="button"
+              disabled={(channel.octave ?? 0) <= -3}
+              onClick={() =>
+                onUpdateChannel({
+                  ...channel,
+                  octave: Math.max(-3, (channel.octave ?? 0) - 1),
+                })
+              }
+              className="px-1.5 py-1 text-slate-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              title="Diminuir 1 oitava"
+              aria-label="Diminuir 1 oitava"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateChannel({ ...channel, octave: 0 })}
+              className={`min-w-[30px] px-1 py-1 text-[10.5px] font-mono font-bold tabular-nums border-x border-white/[0.1] transition-colors cursor-pointer ${
+                (channel.octave ?? 0) !== 0
+                  ? 'text-cyan-300 bg-cyan-500/10'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+              title="Oitava atual (clique para zerar em 0)"
+            >
+              {(channel.octave ?? 0) > 0 ? `+${channel.octave}` : channel.octave ?? 0}
+            </button>
+            <button
+              type="button"
+              disabled={(channel.octave ?? 0) >= 3}
+              onClick={() =>
+                onUpdateChannel({
+                  ...channel,
+                  octave: Math.min(3, (channel.octave ?? 0) + 1),
+                })
+              }
+              className="px-1.5 py-1 text-slate-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              title="Aumentar 1 oitava"
+              aria-label="Aumentar 1 oitava"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {presetState && presetState.availablePresets.length > 0 && (

@@ -125,7 +125,8 @@ export interface ChannelState {
   solo: boolean;
   volume: number; // 0 to 1
   pan: number; // -1 to 1
-  octave: number; // -2 to +2
+  octave: number; // -3 to +3
+  plusOctave?: boolean; // Layers an extra +1 octave (+12 semitones) on every played key
   transpose: number; // -12 to +12 semitones
   splitLo: string;
   splitHi: string;

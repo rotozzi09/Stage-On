@@ -1214,6 +1214,8 @@ void SampleEngine::noteOnChannel(int channelIndex, int midiNote, float velocity0
 
     const int playedMidi = std::clamp(midiNote + cfg.octave * 12 + cfg.transpose, 0, 127);
     spawnInstrumentVoices(channelIndex, midiNote, playedMidi, velocity01, inst);
+    if (cfg.plusOctave && playedMidi + 12 <= 127)
+        spawnInstrumentVoices(channelIndex, midiNote, playedMidi + 12, velocity01, inst);
 }
 
 void SampleEngine::noteOffChannel(int channelIndex, int midiNote)
@@ -1264,6 +1266,8 @@ void SampleEngine::handleIncomingMidiNoteOn(int midiChannel, int midiNote, float
 
         const int playedMidi = std::clamp(midiNote + c.octave * 12 + c.transpose, 0, 127);
         spawnInstrumentVoices(i, midiNote, playedMidi, velocity01, inst);
+        if (c.plusOctave && playedMidi + 12 <= 127)
+            spawnInstrumentVoices(i, midiNote, playedMidi + 12, velocity01, inst);
     }
 }
 

@@ -85,6 +85,7 @@ export interface ChannelFxParams {
     splitLo: number;
     splitHi: number;
     octave: number;
+    plusOctave?: boolean;
     transpose: number;
     vst3Enabled?: boolean;
     vst3Send?: number;
@@ -292,6 +293,7 @@ class NativeAudioEngineBridge {
       splitLo: params.nativeMeta?.splitLo ?? 21,
       splitHi: params.nativeMeta?.splitHi ?? 108,
       octave: params.nativeMeta?.octave ?? 0,
+      plusOctave: params.nativeMeta?.plusOctave ?? false,
       transpose: params.nativeMeta?.transpose ?? 0,
       fxEnabled: params.fxEnabled,
       mod1Type: params.mod1.type,

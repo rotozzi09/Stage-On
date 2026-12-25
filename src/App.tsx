@@ -98,6 +98,7 @@ const createEmptyChannel = (index: number): ChannelState => ({
   volume: 0.72,
   pan: 0,
   octave: 0,
+  plusOctave: false,
   transpose: 0,
   splitLo: 'C1',
   splitHi: 'G6',
@@ -182,6 +183,7 @@ const REVERB_TYPES: ReverbType[] = ['room', 'booth', 'spring', 'stage', 'hall', 
 const cloneChannels = (list: ChannelState[]): ChannelState[] =>
   list.slice(0, 7).map((c) => ({
     ...c,
+    plusOctave: Boolean(c.plusOctave),
     vst3Enabled: c.vst3Enabled ?? false,
     vst3Send: typeof c.vst3Send === 'number' ? c.vst3Send : 1,
     fxChain: {
@@ -2211,18 +2213,17 @@ export default function App() {
           if (ch.midiChannel !== 'omni' && ch.midiChannel !== midiCh) return;
           if (!isMidiInChannelSplit(note, ch.splitLo, ch.splitHi)) return;
 
-          const playedMidi = Math.max(0, Math.min(127, note + ch.octave * 12 + ch.transpose));
-          const freq = 440 * Math.pow(2, (playedMidi - 69) / 12);
+          const freq = 440 * Math.pow(2, (note - 69) / 12);
           const voiceId = audioEngine.noteOn(
             ch.id,
-            playedMidi,
+            note,
             freq,
             velocity,
             ch.engineType,
             ch.engineParams as Record<string, unknown>,
             { volume: ch.volume, pan: ch.pan, audible: true }
           );
-          started.push({ voiceId, channelId: ch.id, playedMidi });
+          started.push({ voiceId, channelId: ch.id, playedMidi: note });
         });
 
         if (started.length > 0) {
