@@ -239,7 +239,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
                   onUpdateChannel({ ...channel, vst3Send: Number(e.target.value) })
                 }
                 className="w-24 accent-emerald-400 cursor-pointer"
-                title="Nivel de envio deste canal para o rack VST3 / AU"
+                title="Quantidade do efeito VST3 / AU enviada em paralelo para este canal (mantém 100% do som original)"
               />
               <span className="text-[10px] font-mono tabular-nums text-emerald-200 w-8 text-right">
                 {Math.round((channel.vst3Send ?? 1) * 100)}%

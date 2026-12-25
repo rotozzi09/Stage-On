@@ -1898,8 +1898,9 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         float* fxL = fxBusScratch.getWritePointer(0);
         float* fxR = fxBusScratch.getWritePointer(1);
 
-        const float sendAmt = cfg.vst3Enabled ? std::clamp(cfg.vst3Send, 0.0f, 1.0f) : 0.0f;
-        const float dryAmt = 1.0f - sendAmt;
+        const float sendAmt = (cfg.vst3Enabled && pluginHost.hasActivePlugins())
+                            ? std::clamp(cfg.vst3Send, 0.0f, 1.0f)
+                            : 0.0f;
 
         for (int s = 0; s < n; ++s)
         {
@@ -1908,22 +1909,16 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             pkL = std::max(pkL, std::abs(outSampleL));
             pkR = std::max(pkR, std::abs(outSampleR));
 
+            // Always preserve 100% of the channel's dry timbre at normal level
+            outL[s] += outSampleL;
+            if (outR != nullptr)
+                outR[s] += outSampleR;
+
+            // Parallel Aux Send to VST3/AU Effect Bus
             if (sendAmt > 0.001f && s < nFx)
             {
                 fxL[s] += outSampleL * sendAmt;
                 fxR[s] += outSampleR * sendAmt;
-                if (dryAmt > 0.001f)
-                {
-                    outL[s] += outSampleL * dryAmt;
-                    if (outR != nullptr)
-                        outR[s] += outSampleR * dryAmt;
-                }
-            }
-            else
-            {
-                outL[s] += outSampleL;
-                if (outR != nullptr)
-                    outR[s] += outSampleR;
             }
         }
 
@@ -1935,10 +1930,9 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     // (always runs while active plugins are loaded so reverb/delay tails decay smoothly)
     {
         const int nFx = std::min(numSamples, fxBusScratch.getNumSamples());
-        if (nFx > 0)
+        if (nFx > 0 && pluginHost.hasActivePlugins())
         {
-            if (pluginHost.hasActivePlugins())
-                pluginHost.processBus(fxBusScratch, nFx);
+            pluginHost.processBus(fxBusScratch, nFx);
 
             const float* fxL = fxBusScratch.getReadPointer(0);
             const float* fxR = fxBusScratch.getReadPointer(1);
