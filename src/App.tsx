@@ -98,7 +98,7 @@ const createEmptyChannel = (index: number): ChannelState => ({
   presetName: 'Vazio',
   mute: false,
   solo: false,
-  volume: 0.72,
+  volume: 0.76,
   pan: 0,
   octave: 0,
   plusOctave: false,
@@ -133,7 +133,7 @@ const INITIAL_CHANNELS: ChannelState[] = Array.from({ length: 7 }, (_, i) =>
 const INITIAL_PADS: ContinuousPadState = {
   enabled: false,
   level: 0,
-  volume: 0.85,
+  volume: 0.72,
   cutoff: 2500,
   shimmer: 0,
   plusFifth: false,
@@ -143,7 +143,7 @@ const INITIAL_PADS: ContinuousPadState = {
 };
 
 const INITIAL_DRUM_PADS: DrumPadState = {
-  volume: 0.85,
+  volume: 0.80,
   pads: Array.from({ length: 16 }, (_, index) => ({
     index,
     name: '',
@@ -218,7 +218,7 @@ const cloneChannels = (list: ChannelState[]): ChannelState[] =>
 
 const clonePads = (p: ContinuousPadState): ContinuousPadState => ({
   ...p,
-  volume: typeof p.volume === 'number' ? p.volume : 0.85,
+  volume: typeof p.volume === 'number' ? p.volume : 0.72,
   octave: typeof p.octave === 'number' ? p.octave : 0,
   activeNotes: Array.isArray(p.activeNotes) && p.activeNotes.length > 0 ? [p.activeNotes[0]] : [],
 });
@@ -302,7 +302,7 @@ const createDefaultPresetSlots = (): PresetSlot[] =>
     channels: cloneChannels(INITIAL_CHANNELS),
     pads: clonePads(INITIAL_PADS),
     drumPads: cloneDrumPads(INITIAL_DRUM_PADS),
-    masterVolume: 0.85,
+    masterVolume: 0.80,
     masterMuted: false,
   }));
 
@@ -323,7 +323,7 @@ const loadInitialPresetSlots = (): PresetSlot[] => {
         channels: cloneChannels(match.channels),
         pads: match.pads ? clonePads(match.pads) : clonePads(INITIAL_PADS),
         drumPads: match.drumPads ? cloneDrumPads(match.drumPads) : cloneDrumPads(INITIAL_DRUM_PADS),
-        masterVolume: typeof match.masterVolume === 'number' ? match.masterVolume : 0.85,
+        masterVolume: typeof match.masterVolume === 'number' ? match.masterVolume : 0.80,
         masterMuted: Boolean(match.masterMuted),
         performanceSettings: match.performanceSettings
           ? clonePerformanceSettings(match.performanceSettings)
@@ -350,7 +350,7 @@ export default function App() {
     cloneChannels(loadInitialPresetSlots()[0]?.channels || INITIAL_CHANNELS)
   );
   const [masterVolume, setMasterVolume] = useState<number>(
-    () => loadInitialPresetSlots()[0]?.masterVolume ?? 0.85
+    () => loadInitialPresetSlots()[0]?.masterVolume ?? 0.80
   );
   const [masterMuted, setMasterMuted] = useState<boolean>(
     () => loadInitialPresetSlots()[0]?.masterMuted ?? false
@@ -866,7 +866,7 @@ export default function App() {
             channels: cloneChannels(m.channels),
             pads: m.pads ? clonePads(m.pads) : def.pads,
             drumPads: m.drumPads ? cloneDrumPads(m.drumPads) : def.drumPads,
-            masterVolume: typeof m.masterVolume === 'number' ? m.masterVolume : 0.85,
+            masterVolume: typeof m.masterVolume === 'number' ? m.masterVolume : 0.80,
             masterMuted: Boolean(m.masterMuted),
             performanceSettings: m.performanceSettings
               ? clonePerformanceSettings(m.performanceSettings)
@@ -893,7 +893,7 @@ export default function App() {
 
         if (current) {
           const restoredChannels = cloneChannels(current.channels);
-          const nextMasterVol = typeof current.masterVolume === 'number' ? current.masterVolume : 0.85;
+          const nextMasterVol = typeof current.masterVolume === 'number' ? current.masterVolume : 0.80;
           const nextMasterMuted = Boolean(current.masterMuted);
 
           setActivePresetSlot(current.slot);
@@ -1107,7 +1107,7 @@ export default function App() {
   // Keep Continuous Pad audio engine always synced with pads state (including MIDI & preset changes)
   useEffect(() => {
     const freqs = pads.activeNotes.map((n) => PAD_NOTE_FREQUENCIES[n] || 130.81);
-    const padVol = typeof pads.volume === 'number' ? pads.volume : 0.85;
+    const padVol = typeof pads.volume === 'number' ? pads.volume : 0.72;
     audioEngine.setContinuousPad(
       pads.enabled && pads.activeNotes.length > 0,
       pads.activeNotes,
@@ -1898,7 +1898,7 @@ export default function App() {
 
     const restoredChannels = cloneChannels(target.channels);
     const restoredPads = clonePads(target.pads);
-    const nextMasterVol = typeof target.masterVolume === 'number' ? target.masterVolume : 0.85;
+    const nextMasterVol = typeof target.masterVolume === 'number' ? target.masterVolume : 0.80;
     const nextMasterMuted = Boolean(target.masterMuted);
 
     setActivePresetSlot(slotNumber);

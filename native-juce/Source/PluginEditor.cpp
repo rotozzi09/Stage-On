@@ -350,7 +350,7 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     cfg.power = getBoolProp(parsed, "power", true);
                     cfg.mute = getBoolProp(parsed, "mute", false);
                     cfg.solo = getBoolProp(parsed, "solo", false);
-                    cfg.volume = getFloatProp(parsed, "volume", 0.72f);
+                    cfg.volume = getFloatProp(parsed, "volume", 0.76f);
                     cfg.pan = getFloatProp(parsed, "pan", 0.0f);
                     cfg.cutoffHz = getFloatProp(parsed, "cutoffHz", 12000.0f);
                     cfg.resonance = getFloatProp(parsed, "resonance", 1.0f);

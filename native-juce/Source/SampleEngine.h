@@ -24,7 +24,7 @@ struct ChannelConfig
     bool power = true;
     bool mute = false;
     bool solo = false;
-    float volume = 0.72f;
+    float volume = 0.76f;
     float pan = 0.0f;
     float cutoffHz = 12000.0f;
     float resonance = 1.0f;
@@ -323,7 +323,7 @@ private:
     int continuousPadRootKey = 60;
     bool padEnabled = false;
     int padRootMidi = 60;
-    float padVolume = 0.55f;
+    float padVolume = 0.72f;
     float padCutoffHz = 2400.0f;
     float padShimmer = 0.25f;
     int padToneMode = 0;
@@ -348,9 +348,9 @@ private:
     juce::dsp::Limiter<float> masterLimiter;
 
     std::atomic<int> presetGeneration { 1 };
-    std::atomic<float> masterVolume { 0.85f };
+    std::atomic<float> masterVolume { 0.80f };
     std::atomic<bool> masterMuted { false };
-    std::atomic<float> drumVolume { 0.85f };
+    std::atomic<float> drumVolume { 0.80f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
     std::atomic<float> drumPeakL { 0.0f };

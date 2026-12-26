@@ -3,7 +3,7 @@ import { Sliders } from 'lucide-react';
 import { Vst3PluginSlot } from '../types';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable } from '../MidiLearnContext';
-import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
+import { computeFaderRatioFromClientY, formatFaderDb, linearPeakToMeterRatio } from '../utils/volumeScale';
 
 const MASTER_CONSOLE_IMAGE = '/src/assets/images/master_mixing_console_1797992016098.jpg';
 
@@ -97,18 +97,23 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
         if (peakHoldR < 0.005) peakHoldR = 0;
       }
 
+      const meterL = linearPeakToMeterRatio(displayL);
+      const meterR = linearPeakToMeterRatio(displayR);
+      const holdMeterL = linearPeakToMeterRatio(peakHoldL);
+      const holdMeterR = linearPeakToMeterRatio(peakHoldR);
+
       if (vuBarLRef.current) {
-        vuBarLRef.current.style.height = `${displayL * 100}%`;
+        vuBarLRef.current.style.height = `${meterL * 100}%`;
       }
       if (vuBarRRef.current) {
-        vuBarRRef.current.style.height = `${displayR * 100}%`;
+        vuBarRRef.current.style.height = `${meterR * 100}%`;
       }
       if (vuPeakLRef.current) {
-        vuPeakLRef.current.style.bottom = `${Math.min(98, peakHoldL * 100)}%`;
+        vuPeakLRef.current.style.bottom = `${Math.min(98, holdMeterL * 100)}%`;
         vuPeakLRef.current.style.opacity = peakHoldL > 0.01 ? '1' : '0';
       }
       if (vuPeakRRef.current) {
-        vuPeakRRef.current.style.bottom = `${Math.min(98, peakHoldR * 100)}%`;
+        vuPeakRRef.current.style.bottom = `${Math.min(98, holdMeterR * 100)}%`;
         vuPeakRRef.current.style.opacity = peakHoldR > 0.01 ? '1' : '0';
       }
       if (vuReadoutRef.current) {
@@ -319,7 +324,7 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
               onPointerMove={handleFaderPointerMove}
               onPointerUp={handleFaderPointerUp}
               onPointerCancel={handleFaderPointerUp}
-              onDoubleClick={() => onChangeMasterVolume(0.85)}
+              onDoubleClick={() => onChangeMasterVolume(0.80)}
               onWheel={(e) => {
                 e.preventDefault();
                 const delta = e.deltaY < 0 ? 0.03 : -0.03;
@@ -328,7 +333,7 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
                 );
               }}
               className="relative w-8 h-full min-h-[110px] flex items-center justify-center touch-none cursor-ns-resize"
-              title="Volume Master Geral (duplo clique para 85%)"
+              title="Volume Master Geral (duplo clique para 0.0 dB)"
             >
               {/* Fader rail */}
               <div className="relative w-[6px] h-full rounded-full bg-[#03060d] border border-white/[0.12] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)] overflow-hidden">
@@ -378,11 +383,11 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
           </MidiMappable>
 
           <div className="flex flex-col justify-between py-2 text-[9px] font-mono tabular-nums text-slate-400/90 leading-none select-none w-[22px] text-right shrink-0">
+            <span>+6</span>
             <span>0</span>
             <span>-6</span>
             <span>-12</span>
             <span>-24</span>
-            <span>-48</span>
             <span>-∞</span>
           </div>
         </div>

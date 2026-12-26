@@ -12,8 +12,26 @@ inline float faderPosToGain(float pos01) noexcept
     const float p = std::clamp(pos01, 0.0f, 1.0f);
     if (p <= 0.005f)
         return 0.0f;
-    const float norm = (p - 0.005f) / 0.995f;
-    return std::pow(norm, 2.5f);
+    if (p <= 0.80f)
+    {
+        const float norm = (p - 0.005f) / 0.795f;
+        return std::pow(norm, 2.2f);
+    }
+    const float boostDb = ((p - 0.80f) / 0.20f) * 6.0f;
+    return std::pow(10.0f, boostDb / 20.0f);
+}
+
+inline float safetySoftCeiling(float x) noexcept
+{
+    constexpr float kKnee = 0.90f;    // ~ -0.9 dBFS: completely linear & untouched below this
+    constexpr float kCeiling = 0.985f; // ~ -0.13 dBFS: absolute DAC safety ceiling
+    const float ax = std::abs(x);
+    if (ax <= kKnee)
+        return x;
+    const float over = ax - kKnee;
+    const float span = kCeiling - kKnee;
+    const float shaped = kKnee + span * std::tanh(over / span);
+    return x >= 0.0f ? shaped : -shaped;
 }
 
 juce::String makeCacheKey(const juce::String& libraryId, int bank, int preset)
@@ -519,8 +537,8 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
     updateMasterEqCoeffs();
 
     masterLimiter.prepare(stereoSpec);
-    masterLimiter.setThreshold(-1.5f);
-    masterLimiter.setRelease(80.0f);
+    masterLimiter.setThreshold(-1.0f);
+    masterLimiter.setRelease(60.0f);
 }
 
 void SampleEngine::release()
@@ -2054,6 +2072,13 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         juce::dsp::AudioBlock<float> block(output);
         juce::dsp::ProcessContextReplacing<float> context(block);
         masterLimiter.process(context);
+
+        for (int s = 0; s < numSamples; ++s)
+        {
+            outL[s] = safetySoftCeiling(outL[s]);
+            if (outR != nullptr)
+                outR[s] = safetySoftCeiling(outR[s]);
+        }
     }
 
     float mPkL = 0.0f;

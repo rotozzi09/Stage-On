@@ -4,7 +4,7 @@ import { ContinuousPadState, DrumPadState } from '../types';
 import { audioEngine } from '../audioEngine';
 import { FxKnob } from './FxKnob';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
-import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
+import { computeFaderRatioFromClientY, formatFaderDb, linearPeakToMeterRatio } from '../utils/volumeScale';
 
 interface ContinuousPadStripProps {
   pads: ContinuousPadState;
@@ -97,9 +97,9 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
 
   const [flashingDrumPads, setFlashingDrumPads] = useState<Record<number, number>>({});
 
-  const padVolume = typeof pads.volume === 'number' ? pads.volume : 0.85;
+  const padVolume = typeof pads.volume === 'number' ? pads.volume : 0.72;
   const padOctave = typeof pads.octave === 'number' ? pads.octave : 0;
-  const drumVolume = typeof drumPads.volume === 'number' ? drumPads.volume : 0.85;
+  const drumVolume = typeof drumPads.volume === 'number' ? drumPads.volume : 0.80;
 
   const flashDrumPad = (index: number) => {
     const token = Date.now() + Math.random();
@@ -122,7 +122,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
 
   const syncAudioPad = (next: ContinuousPadState) => {
     const freqs = next.activeNotes.map((n) => NOTE_FREQUENCIES[n] || 130.81);
-    const nextVol = typeof next.volume === 'number' ? next.volume : 0.85;
+    const nextVol = typeof next.volume === 'number' ? next.volume : 0.72;
     audioEngine.setContinuousPad(
       next.enabled && next.activeNotes.length > 0,
       next.activeNotes,
@@ -152,12 +152,12 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
       if (displayR < 0.005) displayR = 0;
 
       if (meterLRef.current) {
-        meterLRef.current.style.height = `${displayL * 100}%`;
+        meterLRef.current.style.height = `${linearPeakToMeterRatio(displayL) * 100}%`;
         meterLRef.current.style.boxShadow =
           displayL > 0 ? `0 0 8px ${PAD_ACCENT.glow}` : 'none';
       }
       if (meterRRef.current) {
-        meterRRef.current.style.height = `${displayR * 100}%`;
+        meterRRef.current.style.height = `${linearPeakToMeterRatio(displayR) * 100}%`;
         meterRRef.current.style.boxShadow =
           displayR > 0 ? `0 0 8px ${PAD_ACCENT.glow}` : 'none';
       }
@@ -169,12 +169,12 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
       if (drumDispR < 0.005) drumDispR = 0;
 
       if (drumMeterLRef.current) {
-        drumMeterLRef.current.style.height = `${drumDispL * 100}%`;
+        drumMeterLRef.current.style.height = `${linearPeakToMeterRatio(drumDispL) * 100}%`;
         drumMeterLRef.current.style.boxShadow =
           drumDispL > 0 ? `0 0 8px ${DRUM_ACCENT.glow}` : 'none';
       }
       if (drumMeterRRef.current) {
-        drumMeterRRef.current.style.height = `${drumDispR * 100}%`;
+        drumMeterRRef.current.style.height = `${linearPeakToMeterRatio(drumDispR) * 100}%`;
         drumMeterRRef.current.style.boxShadow =
           drumDispR > 0 ? `0 0 8px ${DRUM_ACCENT.glow}` : 'none';
       }
@@ -455,7 +455,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                     onPointerUp={handleFaderPointerUp}
                     onPointerCancel={handleFaderPointerUp}
                     onDoubleClick={() => {
-                      const next = { ...pads, volume: 0.85 };
+                      const next = { ...pads, volume: 0.80 };
                       syncAudioPad(next);
                       onUpdate(next);
                     }}
@@ -515,11 +515,11 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                 </div>
 
                 <div className="flex flex-col justify-between py-2 text-[9.5px] font-mono tabular-nums text-slate-400/90 text-right w-5 select-none leading-none">
+                  <span>+6</span>
                   <span>0</span>
                   <span>-6</span>
                   <span>-12</span>
                   <span>-24</span>
-                  <span>-48</span>
                   <span>-∞</span>
                 </div>
 
@@ -1015,8 +1015,8 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                     onPointerUp={handleDrumFaderPointerUp}
                     onPointerCancel={handleDrumFaderPointerUp}
                     onDoubleClick={() => {
-                      audioEngine.setDrumVolume(0.85);
-                      onUpdateDrumPads({ ...drumPads, volume: 0.85 });
+                      audioEngine.setDrumVolume(0.80);
+                      onUpdateDrumPads({ ...drumPads, volume: 0.80 });
                     }}
                     onWheel={(e) => {
                       e.preventDefault();
@@ -1073,11 +1073,11 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                 </div>
 
                 <div className="flex flex-col justify-between py-2 text-[9.5px] font-mono tabular-nums text-slate-400/90 text-right w-5 select-none leading-none">
+                  <span>+6</span>
                   <span>0</span>
                   <span>-6</span>
                   <span>-12</span>
                   <span>-24</span>
-                  <span>-48</span>
                   <span>-∞</span>
                 </div>
 

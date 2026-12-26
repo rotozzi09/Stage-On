@@ -108,9 +108,9 @@ export interface ChannelPresetState {
 type LoadEventListener = (event: NativeLoadSummary) => void;
 
 class NativeAudioEngineBridge {
-  private masterVolume = 0.85;
+  private masterVolume = 0.80;
   private masterMuted = false;
-  private drumVolume = 0.85;
+  private drumVolume = 0.80;
   private lastLoadError: string | null = null;
   private nativeLevels: NativeLevelsSnapshot | null = null;
   private levelPollTimer: ReturnType<typeof setInterval> | null = null;

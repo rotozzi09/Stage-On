@@ -5,7 +5,7 @@ import { ChannelState, KnobTarget, TimbreFileEntry, TIMBRE_CATEGORIES } from '..
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
 import { noteNameToMidi } from '../utils/midiNotes';
-import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
+import { computeFaderRatioFromClientY, formatFaderDb, linearPeakToMeterRatio } from '../utils/volumeScale';
 import { RotaryKnob3D } from './FxKnob';
 
 interface ChannelAccent {
@@ -443,12 +443,12 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
       if (displayR < 0.005) displayR = 0;
 
       if (meterLRef.current) {
-        meterLRef.current.style.height = `${displayL * 100}%`;
+        meterLRef.current.style.height = `${linearPeakToMeterRatio(displayL) * 100}%`;
         meterLRef.current.style.boxShadow =
           displayL > 0 ? `0 0 8px ${accent.glow}` : 'none';
       }
       if (meterRRef.current) {
-        meterRRef.current.style.height = `${displayR * 100}%`;
+        meterRRef.current.style.height = `${linearPeakToMeterRatio(displayR) * 100}%`;
         meterRRef.current.style.boxShadow =
           displayR > 0 ? `0 0 8px ${accent.glow}` : 'none';
       }
@@ -998,7 +998,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             onPointerCancel={handleFaderPointerUp}
             onDoubleClick={() => {
               if (!effectivePower) return;
-              onUpdate({ ...channel, volume: 0.75 });
+              onUpdate({ ...channel, volume: 0.80 });
             }}
             onWheel={(e) => {
               if (!effectivePower) return;
@@ -1060,11 +1060,11 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
 
         {/* Vertical dB Scale Column */}
         <div className="flex flex-col justify-between py-2 text-[9.5px] font-mono tabular-nums text-slate-400/90 text-right w-6 select-none leading-none">
+          <span>+6</span>
           <span>0</span>
           <span>-6</span>
           <span>-12</span>
           <span>-24</span>
-          <span>-48</span>
           <span>-∞</span>
         </div>
 
