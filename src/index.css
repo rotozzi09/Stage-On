@@ -566,14 +566,25 @@ html[data-theme="cartoon"] [data-channel-card] span[style*="color:"] {
   color: #18181b !important;
 }
 
-html[data-theme="cartoon"] [data-channel-card] svg path[stroke="rgba(255,255,255,0.1)"] {
+html[data-theme="cartoon"] [data-channel-card] .stageon-knob-track {
   stroke: #cbd5e1 !important;
-  stroke-width: 4 !important;
+  stroke-width: 3.4 !important;
 }
 
-html[data-theme="cartoon"] [data-channel-card] svg circle[r="18"] {
+html[data-theme="cartoon"] [data-channel-card] .stageon-knob-progress {
+  filter: none !important;
+  stroke-width: 3.8 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] .stageon-knob-skirt-rim {
   stroke: #18181b !important;
-  stroke-width: 2.5 !important;
+  stroke-width: 2.2 !important;
+}
+
+html[data-theme="cartoon"] [data-channel-card] .stageon-knob-layout-marker polygon {
+  fill: #18181b !important;
+  stroke: #fefce8 !important;
+  stroke-width: 0.7 !important;
 }
 
 /* Virtual Keyboard (Cartoon Comic Hardware Look) */
@@ -912,20 +923,26 @@ html[data-theme="cartoon"] [data-theme-surface="pads"] .grid-cols-4 button {
   box-shadow: 3px 3px 0 #18181b !important;
 }
 
-/* FxKnob cartoon look inside EffectsDrawer & ContinuousPadStrip */
-html[data-theme="cartoon"] [data-theme-surface] svg path[stroke="rgba(255,255,255,0.1)"] {
+/* FxKnob 3D cartoon look inside EffectsDrawer, ContinuousPadStrip, Settings & VST3 */
+html[data-theme="cartoon"] [data-theme-surface] .stageon-knob-track {
   stroke: #cbd5e1 !important;
-  stroke-width: 4 !important;
+  stroke-width: 3.4 !important;
 }
 
-html[data-theme="cartoon"] [data-theme-surface] svg path[style*="drop-shadow"] {
+html[data-theme="cartoon"] [data-theme-surface] .stageon-knob-progress {
   filter: none !important;
-  stroke-width: 4.5 !important;
+  stroke-width: 3.8 !important;
 }
 
-html[data-theme="cartoon"] [data-theme-surface] svg circle[r="17.5"] {
+html[data-theme="cartoon"] [data-theme-surface] .stageon-knob-skirt-rim {
   stroke: #18181b !important;
-  stroke-width: 2.5 !important;
+  stroke-width: 2.2 !important;
+}
+
+html[data-theme="cartoon"] [data-theme-surface] .stageon-knob-layout-marker polygon {
+  fill: #18181b !important;
+  stroke: #fefce8 !important;
+  stroke-width: 0.7 !important;
 }
 
 /* Floating MIDI Learn Banner */

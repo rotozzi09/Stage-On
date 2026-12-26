@@ -190,7 +190,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
             <button
               type="button"
               onClick={() => updateFx({ ...fx, enabled: !fx.enabled })}
-              className={`px-2.5 py-1 rounded-md text-[10.5px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              className={`w-[84px] text-center px-2 py-1 rounded-md text-[10.5px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                 fx.enabled
                   ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/45'
                   : 'bg-white/[0.04] text-slate-400 border-white/[0.1] hover:text-white'
@@ -210,7 +210,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
             <button
               type="button"
               onClick={() => onUpdateChannel({ ...channel, vst3Enabled: !(channel.vst3Enabled ?? false) })}
-              className={`px-3 py-1 rounded-md text-[10.5px] font-bold tracking-wide border transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`w-[138px] justify-center px-2.5 py-1 rounded-md text-[10.5px] font-bold tracking-wide border transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 channel.vst3Enabled
                   ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/70 shadow-[0_0_12px_rgba(52,211,153,0.32)]'
                   : 'bg-white/[0.06] text-slate-200 border-white/[0.18] hover:text-emerald-200 hover:border-emerald-400/50 hover:bg-emerald-500/10'
@@ -218,7 +218,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
               title="Envia este canal pelos plugins VST3 / AU carregados no rack (ex.: Strymon BigSky)"
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   channel.vst3Enabled ? 'bg-emerald-300 shadow-[0_0_6px_rgba(52,211,153,0.9)]' : 'bg-slate-500'
                 }`}
               />
@@ -226,30 +226,26 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
             </button>
           </MidiMappable>
 
-          {channel.vst3Enabled ? (
-            <div className="flex items-center gap-2 ml-1">
-              <span className="text-[10px] font-mono font-semibold text-emerald-300/90">SEND</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={channel.vst3Send ?? 1}
-                onChange={(e) =>
-                  onUpdateChannel({ ...channel, vst3Send: Number(e.target.value) })
-                }
-                className="w-24 accent-emerald-400 cursor-pointer"
-                title="Quantidade do efeito VST3 / AU enviada em paralelo para este canal (mantém 100% do som original)"
-              />
-              <span className="text-[10px] font-mono tabular-nums text-emerald-200 w-8 text-right">
-                {Math.round((channel.vst3Send ?? 1) * 100)}%
+          <div className="ml-1 flex items-center gap-2">
+            <FxKnob
+              inline
+              label="SEND"
+              valueDisplay={`${Math.round((channel.vst3Send ?? 1) * 100)}%`}
+              norm={channel.vst3Send ?? 1}
+              defaultNorm={1}
+              disabled={!channel.vst3Enabled}
+              accentColor="#34d399"
+              labelColorClass="text-emerald-300/90"
+              valueColorClass="text-emerald-200"
+              title="Quantidade do efeito VST3 / AU enviada em paralelo para este canal (arraste ou role; duplo clique reseta)"
+              onChangeNorm={(norm) => onUpdateChannel({ ...channel, vst3Send: norm })}
+            />
+            {!channel.vst3Enabled && (
+              <span className="hidden lg:inline text-[10.5px] text-slate-400">
+                Ative para enviar apenas este canal aos plugins VST3 / AU
               </span>
-            </div>
-          ) : (
-            <span className="hidden md:inline text-[10.5px] text-slate-400">
-              Ative para enviar apenas este canal aos plugins VST3 / AU
-            </span>
-          )}
+            )}
+          </div>
         </div>
 
         {presetState && presetState.availablePresets.length > 0 && (

@@ -53,6 +53,9 @@ import {
   nativeSetAudioSettings,
   nativeOpenAudioSettings,
   nativeOpenAudioControlPanel,
+  nativeSavePresetFile,
+  nativeOpenPresetFile,
+  nativeCheckPathsExist,
 } from './utils/nativeBridge';
 
 const SUPPORTED_TIMBRE_EXTENSIONS = new Set([
@@ -153,6 +156,7 @@ const TIMBRE_FOLDERS_STORAGE_KEY = 'stage_on_timbre_folders_v1';
 const PERF_STORAGE_KEY = 'stageon_perf_settings_v1';
 const VST_RACK_STORAGE_KEY = 'stageon_vst_rack_v1';
 const THEME_STORAGE_KEY = 'stageon_theme_v1';
+const SETLIST_NAME_STORAGE_KEY = 'stageon_setlist_name_v1';
 
 const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettingsState = {
   bpm: 120,
@@ -364,6 +368,28 @@ export default function App() {
     }
   });
 
+  const [setlistName, setSetlistName] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SETLIST_NAME_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [backupFeedback, setBackupFeedback] = useState<{
+    kind: 'ok' | 'warn' | 'error';
+    message: string;
+    missingItems?: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETLIST_NAME_STORAGE_KEY, setlistName);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [setlistName]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = appTheme;
     try {
@@ -495,38 +521,340 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [vstPlugins]);
 
+  const sanitizeTimbreFoldersPayload = (raw: unknown): TimbreFolder[] => {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((f): f is TimbreFolder => Boolean(f && typeof f === 'object' && typeof (f as TimbreFolder).id === 'string' && Array.isArray((f as TimbreFolder).files)))
+      .map((f) => ({
+        id: f.id,
+        name: typeof f.name === 'string' ? f.name : 'Pasta de Timbres',
+        categoryId: f.categoryId || 'pianos',
+        addedAt: typeof f.addedAt === 'number' ? f.addedAt : Date.now(),
+        files: f.files
+          .filter((entry) => entry && typeof entry.id === 'string' && typeof entry.fileName === 'string')
+          .map((entry) => ({
+            id: entry.id,
+            nativeId: entry.nativeId,
+            nativePath: entry.nativePath,
+            name: entry.name || entry.fileName,
+            fileName: entry.fileName,
+            relativePath: entry.relativePath || entry.fileName,
+            extension: entry.extension || 'bin',
+            folderId: entry.folderId || f.id,
+            categoryId: entry.categoryId || f.categoryId || 'pianos',
+          })),
+      }))
+      .filter((f) => f.files.length > 0);
+  };
+
+  const mergeTimbreFolders = (existing: TimbreFolder[], incoming: TimbreFolder[]): TimbreFolder[] => {
+    const byId = new Map<string, TimbreFolder>();
+    existing.forEach((f) => byId.set(f.id, f));
+    incoming.forEach((incFolder) => {
+      const prevFolder = byId.get(incFolder.id);
+      if (!prevFolder) {
+        byId.set(incFolder.id, incFolder);
+        return;
+      }
+      const entryMap = new Map<string, TimbreFileEntry>();
+      prevFolder.files.forEach((e) => entryMap.set(e.id, e));
+      incFolder.files.forEach((incEntry) => {
+        const prevEntry = entryMap.get(incEntry.id);
+        entryMap.set(
+          incEntry.id,
+          prevEntry?.file ? { ...incEntry, file: prevEntry.file } : incEntry
+        );
+      });
+      byId.set(incFolder.id, {
+        ...prevFolder,
+        name: incFolder.name || prevFolder.name,
+        categoryId: incFolder.categoryId || prevFolder.categoryId,
+        files: Array.from(entryMap.values()),
+      });
+    });
+    return Array.from(byId.values());
+  };
+
+  const resolveChannelTimbreMatch = (
+    ch: ChannelState,
+    folders: TimbreFolder[]
+  ): TimbreFileEntry | undefined => {
+    const sampleFile = ch.engineParams.sampleFile;
+    const timbreId = ch.engineParams.timbreId;
+    const savedNativePath = ch.engineParams.nativePath;
+    const folderId = ch.engineParams.folderId;
+
+    const findBestMatch = (list: TimbreFileEntry[]) =>
+      (timbreId && list.find((e) => e.id === timbreId || e.nativeId === timbreId)) ||
+      (savedNativePath && list.find((e) => e.nativePath === savedNativePath)) ||
+      (sampleFile && list.find((e) => e.fileName === sampleFile)) ||
+      undefined;
+
+    const relatedFolders = folderId
+      ? folders.filter((f) => f.id === folderId)
+      : ch.categoryId
+      ? folders.filter((f) => f.categoryId === ch.categoryId)
+      : [];
+
+    const categoryFolders = ch.categoryId
+      ? folders.filter((f) => f.categoryId === ch.categoryId)
+      : [];
+
+    return (
+      findBestMatch(relatedFolders.flatMap((f) => f.files)) ||
+      findBestMatch(categoryFolders.flatMap((f) => f.files)) ||
+      findBestMatch(folders.flatMap((f) => f.files))
+    );
+  };
+
+  const syncChannelAudioBuffers = async (
+    restoredChannels: ChannelState[],
+    foldersSnapshot: TimbreFolder[],
+    presetLabel?: string
+  ): Promise<string[]> => {
+    const missing: string[] = [];
+    const candidateEntries = restoredChannels.map((ch) => {
+      const sampleFile = ch.engineParams.sampleFile;
+      const timbreId = ch.engineParams.timbreId;
+      const savedNativePath = ch.engineParams.nativePath;
+      const hasRef = Boolean(sampleFile || timbreId || savedNativePath);
+      const match = hasRef ? resolveChannelTimbreMatch(ch, foldersSnapshot) : undefined;
+      const resolvedPath = match?.nativePath || savedNativePath || '';
+      const resolvedId = match?.nativeId || timbreId || savedNativePath || '';
+      const displayName =
+        sampleFile || match?.fileName || ch.presetName || 'Timbre';
+      return { ch, hasRef, match, resolvedPath, resolvedId, displayName };
+    });
+
+    const pathsToCheck = isNativeJuce()
+      ? candidateEntries
+          .filter((item) => item.hasRef && Boolean(item.resolvedPath))
+          .map((item) => item.resolvedPath)
+      : [];
+    const existenceResults =
+      pathsToCheck.length > 0 ? await nativeCheckPathsExist(pathsToCheck) : [];
+    const pathExistsMap = new Map<string, boolean>();
+    pathsToCheck.forEach((p, idx) => pathExistsMap.set(p, Boolean(existenceResults[idx])));
+
+    await Promise.all(
+      candidateEntries.map(async ({ ch, hasRef, match, resolvedPath, resolvedId, displayName }) => {
+        if (!hasRef) {
+          audioEngine.clearChannelBuffer(ch.id);
+          return;
+        }
+
+        const chLetter = STAGE_ON_LETTERS[Number(ch.id.replace('ch', '')) - 1] || ch.id.toUpperCase();
+        const label = presetLabel
+          ? `${presetLabel} · Canal ${chLetter}: ${displayName}`
+          : `Canal ${chLetter}: ${displayName}`;
+
+        if (isNativeJuce()) {
+          const existsOnDisk = resolvedPath
+            ? pathExistsMap.get(resolvedPath) ?? false
+            : Boolean(match?.nativeId || match?.file);
+
+          if (!existsOnDisk) {
+            audioEngine.clearChannelBuffer(ch.id);
+            missing.push(label);
+            return;
+          }
+
+          if (resolvedId) {
+            const res = await audioEngine.loadChannelNativeById(ch.id, resolvedId, -1, -1, resolvedPath);
+            if (!res.ok) {
+              audioEngine.clearChannelBuffer(ch.id);
+              missing.push(label);
+            }
+            return;
+          }
+
+          if (match?.file) {
+            const ok = await audioEngine.loadChannelFile(ch.id, match.file);
+            if (!ok) {
+              audioEngine.clearChannelBuffer(ch.id);
+              missing.push(label);
+            }
+            return;
+          }
+
+          audioEngine.clearChannelBuffer(ch.id);
+          missing.push(label);
+        } else {
+          if (!match) {
+            audioEngine.clearChannelBuffer(ch.id);
+            missing.push(label);
+          } else if (match.file) {
+            await audioEngine.loadChannelFile(ch.id, match.file);
+          }
+        }
+      })
+    );
+
+    return missing;
+  };
+
+  const detectMissingTimbresAcrossSlots = async (
+    slots: PresetSlot[],
+    folders: TimbreFolder[]
+  ): Promise<string[]> => {
+    const items: Array<{ label: string; hasMatch: boolean; resolvedPath: string }> = [];
+    const seen = new Set<string>();
+
+    slots.forEach((slot) => {
+      if (!slot.stored) return;
+      slot.channels.forEach((ch) => {
+        const sampleFile = ch.engineParams.sampleFile;
+        const timbreId = ch.engineParams.timbreId;
+        const savedNativePath = ch.engineParams.nativePath;
+        if (!sampleFile && !timbreId && !savedNativePath) return;
+
+        const match = resolveChannelTimbreMatch(ch, folders);
+        const resolvedPath = match?.nativePath || savedNativePath || '';
+        const chLetter = STAGE_ON_LETTERS[Number(ch.id.replace('ch', '')) - 1] || ch.id.toUpperCase();
+        const displayName = sampleFile || match?.fileName || ch.presetName || 'Timbre';
+        const label = `Preset ${slot.slot} (${slot.name}) · Canal ${chLetter}: ${displayName}`;
+        if (seen.has(label)) return;
+        seen.add(label);
+
+        items.push({
+          label,
+          hasMatch: Boolean(match),
+          resolvedPath,
+        });
+      });
+    });
+
+    if (items.length === 0) return [];
+
+    if (!isNativeJuce()) {
+      return items.filter((it) => !it.hasMatch).map((it) => it.label);
+    }
+
+    const pathsToCheck = items.filter((it) => Boolean(it.resolvedPath)).map((it) => it.resolvedPath);
+    const existenceResults =
+      pathsToCheck.length > 0 ? await nativeCheckPathsExist(pathsToCheck) : [];
+    const pathExistsMap = new Map<string, boolean>();
+    pathsToCheck.forEach((p, idx) => pathExistsMap.set(p, Boolean(existenceResults[idx])));
+
+    return items
+      .filter((it) => (it.resolvedPath ? !pathExistsMap.get(it.resolvedPath) : !it.hasMatch))
+      .map((it) => it.label);
+  };
+
+  const makeSafeFileName = (rawName: string): string => {
+    const cleaned = rawName
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/\s+/g, '_');
+    const base = cleaned || `stageon-conjunto-${new Date().toISOString().slice(0, 10)}`;
+    return base.toLowerCase().endsWith('.json') ? base : `${base}.json`;
+  };
+
   const handleExportBackup = async () => {
     const rackJson = isNativeJuce()
       ? await nativeSerializePluginRack()
       : localStorage.getItem(VST_RACK_STORAGE_KEY) || '[]';
+
+    const cleanName = setlistName.trim() || `Conjunto ${new Date().toISOString().slice(0, 10)}`;
+    const serializableFolders = sanitizeTimbreFoldersPayload(timbreFolders);
+
+    // Ensure the currently edited preset slot snapshot reflects the latest edits if stored or active
     const payload = {
-      version: 1,
+      version: 2,
+      setlistName: cleanName,
       exportedAt: new Date().toISOString(),
       presetSlots,
+      timbreFolders: serializableFolders,
       midiMappings,
       performanceSettings,
       vstRackJson: rackJson,
       theme: appTheme,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+
+    const jsonText = JSON.stringify(payload, null, 2);
+    const fileName = makeSafeFileName(cleanName);
+
+    if (isNativeJuce()) {
+      const res = await nativeSavePresetFile(fileName, jsonText);
+      if (res.cancelled) return;
+      if (!res.ok) {
+        const errMsg = res.error || 'Não foi possível salvar o arquivo do conjunto.';
+        setBackupFeedback({ kind: 'error', message: errMsg });
+        showLoadError(errMsg);
+        return;
+      }
+      setSetlistName(cleanName);
+      setBackupFeedback({
+        kind: 'ok',
+        message: `Conjunto "${cleanName}" salvo com sucesso em ${res.fileName || fileName}.`,
+      });
+      return;
+    }
+
+    const blob = new Blob([jsonText], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `stageon-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setSetlistName(cleanName);
+    setBackupFeedback({
+      kind: 'ok',
+      message: `Conjunto "${cleanName}" exportado como ${fileName}.`,
+    });
   };
 
-  const handleImportBackup = async (file: File) => {
+  const applyImportedBackupJson = async (text: string, sourceFileName?: string) => {
     try {
-      const text = await file.text();
       const parsed = JSON.parse(text) as {
+        setlistName?: string;
         presetSlots?: PresetSlot[];
+        timbreFolders?: TimbreFolder[];
         midiMappings?: Record<string, MidiMapping>;
         performanceSettings?: PerformanceSettingsState;
         vstRackJson?: string;
         theme?: AppTheme;
       };
+
+      const hasValidContent =
+        Array.isArray(parsed.presetSlots) ||
+        Boolean(parsed.midiMappings) ||
+        Boolean(parsed.performanceSettings) ||
+        typeof parsed.vstRackJson === 'string';
+      if (!hasValidContent) {
+        throw new Error('Invalid backup structure');
+      }
+
+      const fallbackName = sourceFileName
+        ? sourceFileName.replace(/\.json$/i, '').replace(/_/g, ' ')
+        : '';
+      const importedSetlistName =
+        (typeof parsed.setlistName === 'string' && parsed.setlistName.trim()) || fallbackName;
+      if (importedSetlistName) {
+        setSetlistName(importedSetlistName);
+      }
+
+      // Restore/merge timbre folder metadata first so presets can resolve paths immediately
+      let effectiveFolders = timbreFoldersRef.current;
+      if (Array.isArray(parsed.timbreFolders) && parsed.timbreFolders.length > 0) {
+        const incomingFolders = sanitizeTimbreFoldersPayload(parsed.timbreFolders);
+        if (incomingFolders.length > 0) {
+          effectiveFolders = mergeTimbreFolders(timbreFoldersRef.current, incomingFolders);
+          setTimbreFolders(effectiveFolders);
+          try {
+            localStorage.setItem(
+              TIMBRE_FOLDERS_STORAGE_KEY,
+              JSON.stringify(sanitizeTimbreFoldersPayload(effectiveFolders))
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+      }
+
+      let missingItems: string[] = [];
+
       if (Array.isArray(parsed.presetSlots) && parsed.presetSlots.length > 0) {
         const sanitized = createDefaultPresetSlots().map((def) => {
           const m = parsed.presetSlots!.find((s) => s && s.slot === def.slot);
@@ -549,17 +877,33 @@ export default function App() {
               typeof m.selectedFxChannelId === 'string' ? m.selectedFxChannelId : undefined,
           };
         });
+
+        audioEngine.beginPresetTransition();
         setPresetSlots(sanitized);
         try {
           localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(sanitized));
-        } catch {}
-        const current = sanitized.find((s) => s.slot === activePresetSlot) || sanitized[0];
+        } catch {
+          // Ignore storage quota errors
+        }
+
+        const current =
+          sanitized.find((s) => s.slot === activePresetSlot && s.stored) ||
+          sanitized.find((s) => s.stored) ||
+          sanitized[0];
+
         if (current) {
-          setChannels(cloneChannels(current.channels));
+          const restoredChannels = cloneChannels(current.channels);
+          const nextMasterVol = typeof current.masterVolume === 'number' ? current.masterVolume : 0.85;
+          const nextMasterMuted = Boolean(current.masterMuted);
+
+          setActivePresetSlot(current.slot);
+          setChannels(restoredChannels);
           setPads(clonePads(current.pads));
           if (current.drumPads) setDrumPads(cloneDrumPads(current.drumPads));
-          setMasterVolume(typeof current.masterVolume === 'number' ? current.masterVolume : 0.85);
-          setMasterMuted(Boolean(current.masterMuted));
+          setMasterVolume(nextMasterVol);
+          setMasterMuted(nextMasterMuted);
+          audioEngine.setMasterVolume(nextMasterVol);
+          audioEngine.setMasterMuted(nextMasterMuted);
           if (current.performanceSettings) {
             setPerformanceSettings(clonePerformanceSettings(current.performanceSettings));
           }
@@ -567,13 +911,23 @@ export default function App() {
             setSelectedFxChannelId(current.selectedFxChannelId);
           }
           setPresetName(current.name);
+
+          // Reload audio buffers for the active preset (skipping missing ones gracefully)
+          await syncChannelAudioBuffers(
+            restoredChannels,
+            effectiveFolders,
+            `Preset ${current.slot} (${current.name})`
+          );
         }
+
+        missingItems = await detectMissingTimbresAcrossSlots(sanitized, effectiveFolders);
       }
+
       if (parsed.midiMappings && typeof parsed.midiMappings === 'object') {
         setMidiMappings(parsed.midiMappings);
       }
       if (parsed.performanceSettings) {
-        setPerformanceSettings(parsed.performanceSettings);
+        setPerformanceSettings(clonePerformanceSettings(parsed.performanceSettings));
       }
       if (parsed.theme === 'default' || parsed.theme === 'cartoon') {
         setAppTheme(parsed.theme);
@@ -581,7 +935,9 @@ export default function App() {
       if (typeof parsed.vstRackJson === 'string') {
         try {
           localStorage.setItem(VST_RACK_STORAGE_KEY, parsed.vstRackJson);
-        } catch {}
+        } catch {
+          // Ignore storage quota errors
+        }
         if (isNativeJuce()) {
           await nativeRestorePluginRack(parsed.vstRackJson);
           const list = await nativeGetLoadedPlugins();
@@ -601,9 +957,44 @@ export default function App() {
           );
         }
       }
+
+      const displayLabel = importedSetlistName || 'selecionado';
+      if (missingItems.length > 0) {
+        const msg = `Conjunto "${displayLabel}" carregado, mas ${missingItems.length} ${
+          missingItems.length === 1 ? 'timbre não foi encontrado' : 'timbres não foram encontrados'
+        } nas pastas relacionadas (esses canais ficaram vazios):`;
+        setBackupFeedback({ kind: 'warn', message: msg, missingItems });
+        showLoadError(
+          `Conjunto "${displayLabel}" carregado com ${missingItems.length} timbre(s) não encontrado(s) nas pastas.`
+        );
+      } else {
+        setBackupFeedback({
+          kind: 'ok',
+          message: `Conjunto "${displayLabel}" carregado com todos os presets e timbres.`,
+        });
+      }
     } catch {
-      showLoadError('Arquivo de backup inválido. Selecione um JSON exportado pelo Stage On.');
+      const errMsg = 'Arquivo de backup inválido. Selecione um JSON exportado pelo Stage On.';
+      setBackupFeedback({ kind: 'error', message: errMsg });
+      showLoadError(errMsg);
     }
+  };
+
+  const handleImportBackup = async (file: File) => {
+    const text = await file.text();
+    await applyImportedBackupJson(text, file.name);
+  };
+
+  const handleOpenNativeImport = async () => {
+    const res = await nativeOpenPresetFile();
+    if (res.cancelled) return;
+    if (!res.ok || typeof res.content !== 'string') {
+      const errMsg = res.error || 'Não foi possível abrir o arquivo de presets.';
+      setBackupFeedback({ kind: 'error', message: errMsg });
+      showLoadError(errMsg);
+      return;
+    }
+    await applyImportedBackupJson(res.content, res.fileName);
   };
   const [isVst3Open, setIsVst3Open] = useState<boolean>(false);
   const [timbreFolders, setTimbreFolders] = useState<TimbreFolder[]>(loadInitialTimbreFolders);
@@ -1574,48 +1965,17 @@ export default function App() {
       setVstPlugins(cloneVstPlugins(target.vstPlugins));
     }
 
-    // Sync loaded audio buffers with restored preset channels
-    const foldersSnapshot = timbreFoldersRef.current;
-    await Promise.all(
-      restoredChannels.map(async (ch) => {
-        const sampleFile = ch.engineParams.sampleFile;
-        const timbreId = ch.engineParams.timbreId;
-        const savedNativePath = ch.engineParams.nativePath;
-
-        if (!sampleFile && !timbreId && !savedNativePath) {
-          audioEngine.clearChannelBuffer(ch.id);
-          return;
-        }
-
-        const allEntries = foldersSnapshot.flatMap((f) => f.files);
-        const categoryEntries = foldersSnapshot
-          .filter((f) => !ch.categoryId || f.categoryId === ch.categoryId)
-          .flatMap((f) => f.files);
-
-        const findBestMatch = (list: TimbreFileEntry[]) =>
-          (timbreId && list.find((e) => e.id === timbreId || e.nativeId === timbreId)) ||
-          (savedNativePath && list.find((e) => e.nativePath === savedNativePath)) ||
-          (sampleFile && list.find((e) => e.fileName === sampleFile)) ||
-          undefined;
-
-        const fallbackMatch = findBestMatch(categoryEntries) || findBestMatch(allEntries);
-
-        if (fallbackMatch?.nativeId || fallbackMatch?.nativePath || timbreId || savedNativePath) {
-          const resolvedId = fallbackMatch?.nativeId || timbreId || savedNativePath || '';
-          const resolvedPath = fallbackMatch?.nativePath || savedNativePath || '';
-          if (resolvedId) {
-            await audioEngine.loadChannelNativeById(ch.id, resolvedId, -1, -1, resolvedPath);
-            return;
-          }
-        }
-
-        if (fallbackMatch?.file) {
-          await audioEngine.loadChannelFile(ch.id, fallbackMatch.file);
-        } else {
-          audioEngine.clearChannelBuffer(ch.id);
-        }
-      })
+    // Sync loaded audio buffers with restored preset channels (warns cleanly if any timbre is missing)
+    const missingForPreset = await syncChannelAudioBuffers(
+      restoredChannels,
+      timbreFoldersRef.current,
+      `Preset ${slotNumber} (${target.name})`
     );
+    if (missingForPreset.length > 0) {
+      showLoadError(
+        `Timbre(s) não encontrado(s) nas pastas: ${missingForPreset.join(' · ')}`
+      );
+    }
   };
 
   handleSelectPresetSlotRef.current = (slotNumber: number) => {
@@ -2602,6 +2962,10 @@ export default function App() {
         onPanic={handlePanic}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={(file) => void handleImportBackup(file)}
+        onOpenNativeImport={() => void handleOpenNativeImport()}
+        setlistName={setlistName}
+        onChangeSetlistName={setSetlistName}
+        backupFeedback={backupFeedback}
         channels={channels}
         onUpdateChannel={handleUpdateChannel}
         midiDevices={midiDevices}

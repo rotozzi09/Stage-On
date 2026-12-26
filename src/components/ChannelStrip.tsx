@@ -6,6 +6,7 @@ import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
 import { noteNameToMidi } from '../utils/midiNotes';
 import { computeFaderRatioFromClientY, formatFaderDb } from '../utils/volumeScale';
+import { RotaryKnob3D } from './FxKnob';
 
 interface ChannelAccent {
   primary: string;
@@ -509,29 +510,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     } catch {}
   };
 
-  // SVG rotary arc geometry: sweeps from -135 deg (min) to +135 deg (max)
-  const startDeg = -135;
-  const endDeg = startDeg + knobNorm * 270;
-  const toRad = (deg: number) => ((deg - 90) * Math.PI) / 180;
-  const cx = 28;
-  const cy = 28;
-  const r = 22.5;
-
-  const describeArc = (fromDeg: number, toDeg: number) => {
-    const s = toRad(fromDeg);
-    const e = toRad(toDeg);
-    const sx = cx + r * Math.cos(s);
-    const sy = cy + r * Math.sin(s);
-    const ex = cx + r * Math.cos(e);
-    const ey = cy + r * Math.sin(e);
-    const largeArc = Math.abs(toDeg - fromDeg) > 180 ? 1 : 0;
-    return `M ${sx} ${sy} A ${r} ${r} 0 ${largeArc} 1 ${ex} ${ey}`;
-  };
-
-  const pointerEnd = {
-    x: cx + 17 * Math.cos(toRad(endDeg)),
-    y: cy + 17 * Math.sin(toRad(endDeg)),
-  };
+  // Handled by RotaryKnob3D (sweeps from -135 deg to +135 deg)
 
   const resolvedWallpaper = (() => {
     const raw = channel.engineParams.imagePath;
@@ -1131,7 +1110,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
 
       {/* Rotary Knob (fixed left) + FX Type & Percentage (fixed-width right column for CUT/OFF) */}
       <div
-        className={`grid grid-cols-[44px_66px] items-center justify-center gap-2 px-2 pt-0.5 pb-2 shrink-0 ${
+        className={`grid grid-cols-[48px_66px] items-center justify-center gap-2 px-1.5 pt-0.5 pb-2 shrink-0 ${
           !effectivePower ? `${!midiLearnActive ? 'pointer-events-none ' : ''}opacity-45` : ''
         }`}
       >
@@ -1139,7 +1118,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           controlId={`ch:${channel.id}:knob`}
           label={`${CHANNEL_LETTERS[channel.id] || channel.id} · Knob (${KNOB_LABELS[knobTarget]})`}
           kind="continuous"
-          className="w-[44px] h-[44px] shrink-0"
+          className="w-[48px] h-[48px] shrink-0"
           badgeClassName="-top-2 -left-1"
         >
           <div
@@ -1157,7 +1136,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               const delta = e.deltaY < 0 ? 0.04 : -0.04;
               applyKnobNormValue(knobTarget, knobNorm + delta);
             }}
-            className={`relative w-[44px] h-[44px] shrink-0 touch-none flex items-center justify-center ${
+            className={`relative w-[48px] h-[48px] shrink-0 touch-none flex items-center justify-center ${
               effectivePower ? 'cursor-ns-resize' : 'cursor-not-allowed'
             }`}
             title={
@@ -1166,72 +1145,11 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
                 : 'Canal desabilitado'
             }
           >
-            <svg viewBox="0 0 56 56" className="w-full h-full overflow-visible">
-              <defs>
-                <linearGradient id={`knobBody-${channel.id}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#1e293b" />
-                  <stop offset="100%" stopColor="#050911" />
-                </linearGradient>
-                <filter id={`arcGlow-${channel.id}`} x="-35%" y="-35%" width="170%" height="170%">
-                  <feGaussianBlur stdDeviation="2.1" result="b" />
-                  <feMerge>
-                    <feMergeNode in="b" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
-
-              {/* Full base outer ring track */}
-              <path
-                d={describeArc(-135, 135)}
-                fill="none"
-                stroke="rgba(255,255,255,0.1)"
-                strokeWidth="2.8"
-                strokeLinecap="round"
-              />
-
-              {/* Active progress arc */}
-              {knobNorm > 0.01 && (
-                <path
-                  d={describeArc(startDeg, endDeg)}
-                  fill="none"
-                  stroke={accent.primary}
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  filter={`url(#arcGlow-${channel.id})`}
-                />
-              )}
-
-              {/* Inner dark metallic dial core */}
-              <circle
-                cx={cx}
-                cy={cy}
-                r="18"
-                fill={`url(#knobBody-${channel.id})`}
-                stroke="rgba(255,255,255,0.14)"
-                strokeWidth="1"
-              />
-
-              <circle
-                cx={cx}
-                cy={cy}
-                r="15.5"
-                fill="none"
-                stroke="rgba(255,255,255,0.05)"
-                strokeWidth="1"
-              />
-
-              {/* Pointer indicator line */}
-              <line
-                x1={cx + 5 * Math.cos(toRad(endDeg))}
-                y1={cy + 5 * Math.sin(toRad(endDeg))}
-                x2={pointerEnd.x}
-                y2={pointerEnd.y}
-                stroke="#ffffff"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-            </svg>
+            <RotaryKnob3D
+              norm={knobNorm}
+              accentColor={accent.primary}
+              idPrefix={`chKnob-${channel.id}`}
+            />
           </div>
         </MidiMappable>
 

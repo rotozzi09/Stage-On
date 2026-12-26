@@ -819,6 +819,128 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     audioProcessor.setSerializedUiState(args[0].toString());
                 complete(true);
             })
+        .withNativeFunction("stageon_savePresetFile",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto sharedComplete = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+                if (args.size() < 2)
+                {
+                    auto* obj = new juce::DynamicObject();
+                    obj->setProperty("ok", false);
+                    obj->setProperty("error", "Parametros invalidos para salvar conjunto.");
+                    (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                    return;
+                }
+
+                const juce::String suggestedName = args[0].toString().trim().isNotEmpty()
+                    ? args[0].toString().trim()
+                    : juce::String("stageon-presets.json");
+                const juce::String content = args[1].toString();
+
+                const auto initialFile = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                    .getChildFile(suggestedName);
+                auto chooser = std::make_shared<juce::FileChooser>(
+                    "Exportar Conjunto de Presets (Stage On)",
+                    initialFile,
+                    "*.json");
+
+                const auto flags = juce::FileBrowserComponent::saveMode
+                    | juce::FileBrowserComponent::canSelectFiles
+                    | juce::FileBrowserComponent::warnAboutOverwriting;
+
+                chooser->launchAsync(flags, [chooser, content, sharedComplete](const juce::FileChooser& fc)
+                {
+                    auto* obj = new juce::DynamicObject();
+                    auto target = fc.getResult();
+                    if (target.getFullPathName().isEmpty())
+                    {
+                        obj->setProperty("cancelled", true);
+                        (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                        return;
+                    }
+
+                    if (!target.hasFileExtension(".json"))
+                        target = target.withFileExtension(".json");
+
+                    if (target.replaceWithText(content, false, false, "\n"))
+                    {
+                        obj->setProperty("ok", true);
+                        obj->setProperty("path", target.getFullPathName());
+                        obj->setProperty("fileName", target.getFileName());
+                    }
+                    else
+                    {
+                        obj->setProperty("ok", false);
+                        obj->setProperty("error", "Nao foi possivel gravar o arquivo de presets.");
+                    }
+                    (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                });
+            })
+        .withNativeFunction("stageon_openPresetFile",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto sharedComplete = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+                const auto initialDir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+                auto chooser = std::make_shared<juce::FileChooser>(
+                    "Importar Conjunto de Presets (Stage On)",
+                    initialDir,
+                    "*.json");
+
+                const auto flags = juce::FileBrowserComponent::openMode
+                    | juce::FileBrowserComponent::canSelectFiles;
+
+                chooser->launchAsync(flags, [chooser, sharedComplete](const juce::FileChooser& fc)
+                {
+                    auto* obj = new juce::DynamicObject();
+                    const auto target = fc.getResult();
+                    if (target.getFullPathName().isEmpty())
+                    {
+                        obj->setProperty("cancelled", true);
+                        (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                        return;
+                    }
+
+                    if (!target.existsAsFile())
+                    {
+                        obj->setProperty("ok", false);
+                        obj->setProperty("error", "Arquivo de presets nao encontrado.");
+                        (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                        return;
+                    }
+
+                    constexpr juce::int64 maxBytes = 20 * 1024 * 1024;
+                    if (target.getSize() > maxBytes)
+                    {
+                        obj->setProperty("ok", false);
+                        obj->setProperty("error", "Arquivo muito grande. Selecione um JSON exportado pelo Stage On.");
+                        (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                        return;
+                    }
+
+                    obj->setProperty("ok", true);
+                    obj->setProperty("fileName", target.getFileName());
+                    obj->setProperty("content", target.loadFileAsString());
+                    (*sharedComplete)(juce::JSON::toString(juce::var(obj)));
+                });
+            })
+        .withNativeFunction("stageon_checkPathsExist",
+            [](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                juce::Array<juce::var> results;
+                if (args.size() >= 1)
+                {
+                    const auto parsed = args[0].isString() ? juce::JSON::parse(args[0].toString()) : args[0];
+                    if (auto* arr = parsed.getArray())
+                    {
+                        for (const auto& item : *arr)
+                        {
+                            const juce::String p = item.toString();
+                            results.add(p.isNotEmpty() && juce::File::isAbsolutePath(p) && juce::File(p).existsAsFile());
+                        }
+                    }
+                }
+                complete(juce::JSON::toString(juce::var(results)));
+            })
         .withNativeFunction("stageon_listInstalledPlugins",
             [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {

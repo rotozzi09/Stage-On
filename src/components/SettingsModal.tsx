@@ -42,6 +42,10 @@ interface SettingsModalProps {
   onPanic: () => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  onOpenNativeImport?: () => void;
+  setlistName: string;
+  onChangeSetlistName: (name: string) => void;
+  backupFeedback?: { kind: 'ok' | 'warn' | 'error'; message: string; missingItems?: string[] } | null;
   channels: ChannelState[];
   onUpdateChannel: (updated: ChannelState) => void;
   midiDevices: ConnectedMidiDevice[];
@@ -65,6 +69,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onPanic,
   onExportBackup,
   onImportBackup,
+  onOpenNativeImport,
+  setlistName,
+  onChangeSetlistName,
+  backupFeedback,
   channels,
   onUpdateChannel,
   midiDevices,
@@ -672,32 +680,72 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
           </div>
 
-          {/* 5. Backup & Restore (Presets, MIDI Learn, BPM, EQ, VST3/AU Rack) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08]">
+          {/* 5. Conjuntos de Presets (Setlists) & Backup Completo */}
+          <div className="bg-[#0a1426]/90 p-4 rounded-xl border border-white/[0.08] space-y-3">
             <div>
-              <div className="text-cyan-300 font-bold text-xs">Backup completo (Windows ↔ macOS)</div>
+              <div className="text-cyan-300 font-bold text-xs">
+                Conjuntos de Presets & Backup (Windows ↔ macOS)
+              </div>
               <div className="text-[11px] text-slate-400 mt-0.5">
-                Exporta ou importa Presets (1–8), mapeamentos MIDI, BPM, EQ Master e estado do rack VST3/AU.
+                Dê um nome ao conjunto (ex.: Casamento XYZ) para salvar os 8 presets com seus timbres, FX, splits, pads, MIDI, BPM, EQ Master e rack VST3/AU.
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={setlistName}
+                onChange={(e) => onChangeSetlistName(e.target.value)}
+                placeholder="Nome do conjunto (ex.: Casamento XYZ)"
+                maxLength={80}
+                className="flex-1 min-w-[200px] h-[34px] px-3 rounded-lg bg-[#050b16] border border-white/[0.12] focus:border-cyan-400/60 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                aria-label="Nome do conjunto de presets"
+              />
               <button
                 type="button"
                 onClick={onExportBackup}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[11px] font-bold cursor-pointer transition-colors"
+                className="flex items-center gap-1.5 h-[34px] px-3.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[11px] font-bold cursor-pointer transition-colors shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Exportar</span>
               </button>
               <button
                 type="button"
-                onClick={() => backupInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-slate-100 text-[11px] font-bold cursor-pointer transition-colors"
+                onClick={() => {
+                  if (isNativeApp && onOpenNativeImport) {
+                    onOpenNativeImport();
+                  } else {
+                    backupInputRef.current?.click();
+                  }
+                }}
+                className="flex items-center gap-1.5 h-[34px] px-3.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-slate-100 text-[11px] font-bold cursor-pointer transition-colors shrink-0"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Importar</span>
               </button>
             </div>
+
+            {backupFeedback && (
+              <div
+                role="status"
+                className={`rounded-lg px-3 py-2 text-[11px] border leading-relaxed ${
+                  backupFeedback.kind === 'error'
+                    ? 'bg-red-500/15 border-red-400/45 text-red-200'
+                    : backupFeedback.kind === 'warn'
+                    ? 'bg-amber-500/15 border-amber-400/45 text-amber-100'
+                    : 'bg-emerald-500/15 border-emerald-400/45 text-emerald-100'
+                }`}
+              >
+                <div className="font-semibold">{backupFeedback.message}</div>
+                {backupFeedback.missingItems && backupFeedback.missingItems.length > 0 && (
+                  <ul className="mt-1.5 space-y-0.5 text-[10.5px] font-mono opacity-90 max-h-24 overflow-y-auto fluid-scroll">
+                    {backupFeedback.missingItems.map((item, idx) => (
+                      <li key={idx}>• {item}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

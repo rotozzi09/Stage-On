@@ -454,3 +454,55 @@ export async function nativeOpenAudioControlPanel(): Promise<boolean> {
   return Boolean(await callNative<boolean>('stageon_openAudioControlPanel'));
 }
 
+export interface NativePresetFileSaveResult {
+  ok?: boolean;
+  cancelled?: boolean;
+  path?: string;
+  fileName?: string;
+  error?: string;
+}
+
+export interface NativePresetFileOpenResult {
+  ok?: boolean;
+  cancelled?: boolean;
+  fileName?: string;
+  content?: string;
+  error?: string;
+}
+
+export async function nativeSavePresetFile(
+  suggestedName: string,
+  content: string
+): Promise<NativePresetFileSaveResult> {
+  if (!isNativeJuce()) return { cancelled: true };
+  const raw = await callNative<string>('stageon_savePresetFile', suggestedName, content);
+  if (typeof raw !== 'string') return { ok: false, error: 'Sem resposta ao salvar arquivo.' };
+  try {
+    return JSON.parse(raw) as NativePresetFileSaveResult;
+  } catch {
+    return { ok: false, error: 'Resposta invalida ao salvar arquivo.' };
+  }
+}
+
+export async function nativeOpenPresetFile(): Promise<NativePresetFileOpenResult> {
+  if (!isNativeJuce()) return { cancelled: true };
+  const raw = await callNative<string>('stageon_openPresetFile');
+  if (typeof raw !== 'string') return { ok: false, error: 'Sem resposta ao abrir arquivo.' };
+  try {
+    return JSON.parse(raw) as NativePresetFileOpenResult;
+  } catch {
+    return { ok: false, error: 'Resposta invalida ao abrir arquivo.' };
+  }
+}
+
+export async function nativeCheckPathsExist(paths: string[]): Promise<boolean[]> {
+  if (!isNativeJuce() || paths.length === 0) return paths.map(() => true);
+  const raw = await callNative<string>('stageon_checkPathsExist', JSON.stringify(paths));
+  if (typeof raw !== 'string') return paths.map(() => true);
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(Boolean) : paths.map(() => true);
+  } catch {
+    return paths.map(() => true);
+  }
+}
