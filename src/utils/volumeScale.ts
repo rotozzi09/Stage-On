@@ -24,10 +24,10 @@ export function faderPosToGain(pos: number): number {
   return Math.pow(10, boostDb / 20);
 }
 
-export function formatFaderDb(pos: number): string {
+export function formatFaderDb(pos: number, offsetDb = 0): string {
   const gain = faderPosToGain(pos);
   if (gain <= 0.0001) return '-∞ dB';
-  const db = 20 * Math.log10(gain);
+  const db = 20 * Math.log10(gain) + offsetDb;
   if (Math.abs(db) < 0.05) return '0.0 dB';
   return `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
 }

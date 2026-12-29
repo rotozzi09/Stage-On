@@ -4,6 +4,8 @@ import { Vst3PluginSlot } from '../types';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable } from '../MidiLearnContext';
 import { computeFaderRatioFromClientY, formatFaderDb, linearPeakToMeterRatio } from '../utils/volumeScale';
+import { subscribeMeterTick } from '../utils/meterLoop';
+import { HardwareFaderCap } from './HardwareFaderCap';
 
 const MASTER_CONSOLE_IMAGE = '/src/assets/images/master_mixing_console_1797992016098.jpg';
 
@@ -21,15 +23,17 @@ const MASTER_ACCENT = {
 interface MasterStripProps {
   masterVolume: number;
   masterMuted: boolean;
+  masterBoost?: boolean;
   onChangeMasterVolume: (volume: number) => void;
   onToggleMasterMute: () => void;
   onOpenVst3: () => void;
   vstPlugins: Vst3PluginSlot[];
 }
 
-export const MasterStrip: React.FC<MasterStripProps> = ({
+export const MasterStrip: React.FC<MasterStripProps> = React.memo(({
   masterVolume,
   masterMuted,
+  masterBoost = false,
   onChangeMasterVolume,
   onToggleMasterMute,
   onOpenVst3,
@@ -38,7 +42,13 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
 
   const faderTrackRef = useRef<HTMLDivElement>(null);
+  const faderFillRef = useRef<HTMLDivElement>(null);
+  const faderGlowRef = useRef<HTMLDivElement>(null);
+  const faderCapRef = useRef<HTMLDivElement>(null);
+  const dbReadoutRef = useRef<HTMLDivElement>(null);
   const draggingFaderRef = useRef(false);
+  const liveVolumeRef = useRef(masterVolume);
+  liveVolumeRef.current = masterVolume;
 
   const vuBarLRef = useRef<HTMLDivElement>(null);
   const vuBarRRef = useRef<HTMLDivElement>(null);
@@ -54,13 +64,19 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
 
   // Real-time stereo VU L/R meter driven exclusively by actual summed master output
   useEffect(() => {
-    let rafId = 0;
     let displayL = 0;
     let displayR = 0;
     let peakHoldL = 0;
     let peakHoldR = 0;
     let holdFramesL = 0;
     let holdFramesR = 0;
+    let lastPctL = -1;
+    let lastPctR = -1;
+    let lastHoldPctL = -1;
+    let lastHoldPctR = -1;
+    let lastHoldVisL = false;
+    let lastHoldVisR = false;
+    let lastReadout = '';
 
     const toDbText = (amp: number) => {
       if (amp <= 0.005) return '-∞';
@@ -68,7 +84,7 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
       return `${db.toFixed(0)}`;
     };
 
-    const tick = () => {
+    return subscribeMeterTick(() => {
       const levels = masterMuted ? { l: 0, r: 0 } : audioEngine.getMasterLevels();
 
       displayL = levels.l > displayL ? levels.l : displayL * 0.85;
@@ -97,42 +113,76 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
         if (peakHoldR < 0.005) peakHoldR = 0;
       }
 
-      const meterL = linearPeakToMeterRatio(displayL);
-      const meterR = linearPeakToMeterRatio(displayR);
-      const holdMeterL = linearPeakToMeterRatio(peakHoldL);
-      const holdMeterR = linearPeakToMeterRatio(peakHoldR);
+      const pctL = Math.round(linearPeakToMeterRatio(displayL) * 200) / 2;
+      const pctR = Math.round(linearPeakToMeterRatio(displayR) * 200) / 2;
+      const holdPctL = Math.min(98, Math.round(linearPeakToMeterRatio(peakHoldL) * 200) / 2);
+      const holdPctR = Math.min(98, Math.round(linearPeakToMeterRatio(peakHoldR) * 200) / 2);
+      const holdVisL = peakHoldL > 0.01;
+      const holdVisR = peakHoldR > 0.01;
 
-      if (vuBarLRef.current) {
-        vuBarLRef.current.style.height = `${meterL * 100}%`;
+      if (vuBarLRef.current && pctL !== lastPctL) {
+        lastPctL = pctL;
+        vuBarLRef.current.style.transform = `scaleY(${(pctL / 100).toFixed(3)})`;
       }
-      if (vuBarRRef.current) {
-        vuBarRRef.current.style.height = `${meterR * 100}%`;
+      if (vuBarRRef.current && pctR !== lastPctR) {
+        lastPctR = pctR;
+        vuBarRRef.current.style.transform = `scaleY(${(pctR / 100).toFixed(3)})`;
       }
       if (vuPeakLRef.current) {
-        vuPeakLRef.current.style.bottom = `${Math.min(98, holdMeterL * 100)}%`;
-        vuPeakLRef.current.style.opacity = peakHoldL > 0.01 ? '1' : '0';
+        if (holdPctL !== lastHoldPctL) {
+          lastHoldPctL = holdPctL;
+          const trackH = vuPeakLRef.current.parentElement?.clientHeight || 100;
+          const px = Math.round((holdPctL / 100) * Math.max(0, trackH - 2) * 10) / 10;
+          vuPeakLRef.current.style.transform = `translate3d(0, -${px}px, 0)`;
+        }
+        if (holdVisL !== lastHoldVisL) {
+          lastHoldVisL = holdVisL;
+          vuPeakLRef.current.style.opacity = holdVisL ? '1' : '0';
+        }
       }
       if (vuPeakRRef.current) {
-        vuPeakRRef.current.style.bottom = `${Math.min(98, holdMeterR * 100)}%`;
-        vuPeakRRef.current.style.opacity = peakHoldR > 0.01 ? '1' : '0';
+        if (holdPctR !== lastHoldPctR) {
+          lastHoldPctR = holdPctR;
+          const trackH = vuPeakRRef.current.parentElement?.clientHeight || 100;
+          const px = Math.round((holdPctR / 100) * Math.max(0, trackH - 2) * 10) / 10;
+          vuPeakRRef.current.style.transform = `translate3d(0, -${px}px, 0)`;
+        }
+        if (holdVisR !== lastHoldVisR) {
+          lastHoldVisR = holdVisR;
+          vuPeakRRef.current.style.opacity = holdVisR ? '1' : '0';
+        }
       }
       if (vuReadoutRef.current) {
-        vuReadoutRef.current.textContent = `L ${toDbText(displayL)} · R ${toDbText(displayR)} dB`;
+        const text = `L ${toDbText(displayL)} · R ${toDbText(displayR)} dB`;
+        if (text !== lastReadout) {
+          lastReadout = text;
+          vuReadoutRef.current.textContent = text;
+        }
       }
 
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+      return displayL > 0 || displayR > 0 || peakHoldL > 0 || peakHoldR > 0;
+    });
   }, [masterMuted]);
 
-  const dbValue = formatFaderDb(masterVolume);
+  const dbValue = formatFaderDb(masterVolume, masterBoost ? 6 : 0);
+
+  const applyFaderDom = (vol: number) => {
+    const h = vol <= 0.005 ? '0px' : `calc(${vol} * (100% - 38px) + 19px)`;
+    if (faderFillRef.current) faderFillRef.current.style.height = h;
+    if (faderGlowRef.current) faderGlowRef.current.style.height = h;
+    if (faderCapRef.current) faderCapRef.current.style.bottom = `calc(${vol} * (100% - 38px))`;
+    if (dbReadoutRef.current) {
+      dbReadoutRef.current.textContent = masterMuted ? 'MUTADO' : formatFaderDb(vol, masterBoost ? 6 : 0);
+    }
+  };
 
   const updateVolumeFromClientY = (clientY: number) => {
     const el = faderTrackRef.current;
     if (!el) return;
-    onChangeMasterVolume(computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY));
+    const next = computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY);
+    liveVolumeRef.current = next;
+    audioEngine.setMasterVolume(next);
+    applyFaderDom(next);
   };
 
   const handleFaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -148,7 +198,11 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
   };
 
   const handleFaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const wasDragging = draggingFaderRef.current;
     draggingFaderRef.current = false;
+    if (wasDragging) {
+      onChangeMasterVolume(liveVolumeRef.current);
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
@@ -211,7 +265,7 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
           }}
         />
         <div
-          className="absolute inset-0 pointer-events-none mix-blend-color opacity-30"
+          className="absolute inset-0 pointer-events-none opacity-[0.16]"
           style={{ backgroundColor: MASTER_ACCENT.primary }}
         />
 
@@ -335,9 +389,21 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
               className="relative w-8 h-full min-h-[110px] flex items-center justify-center touch-none cursor-ns-resize"
               title="Volume Master Geral (duplo clique para 0.0 dB)"
             >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0.5 inset-y-[18px] opacity-30"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(180deg, rgba(255,255,255,0.45) 0px, rgba(255,255,255,0.45) 1px, transparent 1px, transparent 14px)',
+                  maskImage: 'linear-gradient(90deg, black 0%, black 28%, transparent 28%, transparent 72%, black 72%, black 100%)',
+                  WebkitMaskImage: 'linear-gradient(90deg, black 0%, black 28%, transparent 28%, transparent 72%, black 72%, black 100%)',
+                }}
+              />
+
               {/* Fader rail */}
               <div className="relative w-[6px] h-full rounded-full bg-[#03060d] border border-white/[0.12] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)] overflow-hidden">
                 <div
+                  ref={faderFillRef}
                   className="absolute bottom-0 left-0 right-0 rounded-full"
                   style={{
                     height:
@@ -350,34 +416,34 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
                 />
               </div>
 
-              {/* Ambient glow behind filled rail */}
+              {/* Ambient glow behind filled rail (zero-blur gradient) */}
               <div
+                ref={faderGlowRef}
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 w-[8px] rounded-full opacity-55 blur-[5px]"
+                className="pointer-events-none absolute bottom-0 w-[14px] rounded-full opacity-40"
                 style={{
                   height:
                     masterVolume <= 0.005
                       ? '0px'
                       : `calc(${masterVolume} * (100% - 38px) + 19px)`,
-                  backgroundColor: MASTER_ACCENT.primary,
+                  background: `linear-gradient(90deg, transparent 0%, ${MASTER_ACCENT.primary} 50%, transparent 100%)`,
                 }}
               />
 
-              {/* Identical channel fader lever/cap */}
+              {/* Hardware serrated console fader cap */}
               <div
-                className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[26px] h-[38px] rounded-[6px] flex items-center justify-center"
+                ref={faderCapRef}
+                data-fader-cap="true"
+                className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[28px] h-[38px] rounded-[4px]"
                 style={{
                   bottom: `calc(${masterVolume} * (100% - 38px))`,
-                  background: MASTER_ACCENT.capGradient,
-                  boxShadow: `0 6px 14px rgba(0,0,0,0.72), 0 0 16px ${MASTER_ACCENT.glow}, inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 3px rgba(0,0,0,0.35)`,
-                  border: '1px solid rgba(255,255,255,0.35)',
+                  boxShadow: `0 7px 14px rgba(0,0,0,0.82), 0 0 14px ${MASTER_ACCENT.glow}`,
                 }}
               >
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0.5 left-1 right-1 h-[12px] rounded-sm bg-gradient-to-b from-white/40 to-transparent"
+                <HardwareFaderCap
+                  primary={MASTER_ACCENT.primary}
+                  secondary={MASTER_ACCENT.secondary}
                 />
-                <span className="relative z-10 w-[20px] h-[2px] rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)]" />
               </div>
             </div>
           </MidiMappable>
@@ -403,9 +469,10 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
             <div className="relative flex-1 h-full rounded-[3px] bg-black/80 overflow-hidden border border-white/[0.06]">
               <div
                 ref={vuBarLRef}
-                className="absolute bottom-0 left-0 right-0 rounded-t-[2px]"
+                className="absolute inset-0 rounded-t-[2px] origin-bottom will-change-transform"
                 style={{
-                  height: '0%',
+                  transform: 'scaleY(0)',
+                  transformOrigin: 'bottom center',
                   background:
                     'linear-gradient(0deg, #059669 0%, #14d493 62%, #f59e0b 84%, #ef4444 100%)',
                 }}
@@ -422,8 +489,8 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
               {/* Peak Hold Line L */}
               <div
                 ref={vuPeakLRef}
-                className="absolute left-0 right-0 h-[2px] bg-white/95 pointer-events-none"
-                style={{ bottom: '0%', opacity: 0 }}
+                className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/95 pointer-events-none will-change-transform"
+                style={{ transform: 'translate3d(0, 0, 0)', opacity: 0 }}
               />
             </div>
 
@@ -431,9 +498,10 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
             <div className="relative flex-1 h-full rounded-[3px] bg-black/80 overflow-hidden border border-white/[0.06]">
               <div
                 ref={vuBarRRef}
-                className="absolute bottom-0 left-0 right-0 rounded-t-[2px]"
+                className="absolute inset-0 rounded-t-[2px] origin-bottom will-change-transform"
                 style={{
-                  height: '0%',
+                  transform: 'scaleY(0)',
+                  transformOrigin: 'bottom center',
                   background:
                     'linear-gradient(0deg, #059669 0%, #14d493 62%, #f59e0b 84%, #ef4444 100%)',
                 }}
@@ -450,8 +518,8 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
               {/* Peak Hold Line R */}
               <div
                 ref={vuPeakRRef}
-                className="absolute left-0 right-0 h-[2px] bg-white/95 pointer-events-none"
-                style={{ bottom: '0%', opacity: 0 }}
+                className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/95 pointer-events-none will-change-transform"
+                style={{ transform: 'translate3d(0, 0, 0)', opacity: 0 }}
               />
             </div>
           </div>
@@ -465,10 +533,20 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
 
       {/* Bottom Master Volume & Live L/R Readout Section */}
       <div className="shrink-0 flex flex-col items-center justify-center pt-1.5 pb-3.5 px-2.5 gap-1 border-t border-white/[0.06] bg-black/20">
-        <div className="text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-300">
-          MASTER VOL
+        <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-300">
+          <span>MASTER VOL</span>
+          {masterBoost && !masterMuted && (
+            <span className="px-1 py-px leading-none rounded bg-amber-500/20 border border-amber-400/50 text-[8.5px] font-mono tracking-normal text-amber-300">
+              +6dB
+            </span>
+          )}
         </div>
-        <div className="text-[12px] font-mono font-semibold tabular-nums text-white leading-none">
+        <div
+          ref={dbReadoutRef}
+          className={`text-[12px] font-mono font-semibold tabular-nums leading-none ${
+            masterBoost && !masterMuted ? 'text-amber-200' : 'text-white'
+          }`}
+        >
           {masterMuted ? 'MUTADO' : dbValue}
         </div>
         <div
@@ -480,4 +558,9 @@ export const MasterStrip: React.FC<MasterStripProps> = ({
       </div>
     </div>
   );
-};
+}, (prev, next) =>
+  prev.masterVolume === next.masterVolume &&
+  prev.masterMuted === next.masterMuted &&
+  prev.masterBoost === next.masterBoost &&
+  prev.vstPlugins === next.vstPlugins
+);

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useEffect, useCallback } from 'react';
 import { ChannelState } from '../types';
 import { audioEngine } from '../audioEngine';
 import { isMidiInChannelSplit } from '../utils/midiNotes';
@@ -84,7 +84,7 @@ const BLACK_KEYS = KEYS.filter((k) => k.isBlack);
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
-export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
+export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
   channels,
   anySolo,
   masterMuted = false,
@@ -111,12 +111,66 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   onCaptureSplitNoteRef.current = onCaptureSplitNote;
 
   // Pitch Bend (0..1, center = 0.5, spring-returns to 0.5 on release) & Modulation (CC1 0..1)
-  const [pitchBend, setPitchBend] = useState<number>(0.5);
-  const [modulation, setModulation] = useState<number>(0);
+  // Updated directly via DOM refs so wheel drags and spring animations trigger ZERO React re-renders.
   const pitchBendRef = useRef<number>(0.5);
+  const modulationRef = useRef<number>(0);
+  const pbDrumRef = useRef<HTMLDivElement>(null);
+  const pbNotchRef = useRef<HTMLDivElement>(null);
+  const pbTextRef = useRef<HTMLSpanElement>(null);
+  const pbSliderRef = useRef<HTMLDivElement>(null);
+  const modDrumRef = useRef<HTMLDivElement>(null);
+  const modNotchRef = useRef<HTMLDivElement>(null);
+  const modTextRef = useRef<HTMLSpanElement>(null);
+  const modSliderRef = useRef<HTMLDivElement>(null);
   const pbAnimRafRef = useRef<number | null>(null);
   const pbPointerRef = useRef<{ id: number; startY: number; startVal: number; trackH: number } | null>(null);
   const modPointerRef = useRef<{ id: number; startY: number; startVal: number; trackH: number } | null>(null);
+
+  const syncPitchWheelVisual = useCallback((val: number) => {
+    const semitones = (val - 0.5) * 4;
+    const active = Math.abs(val - 0.5) > 0.015;
+    if (pbDrumRef.current) {
+      pbDrumRef.current.style.backgroundPositionY = `${Math.round((0.5 - val) * 44)}px`;
+    }
+    if (pbNotchRef.current) {
+      pbNotchRef.current.style.top = `${10 + (1 - val) * 80}%`;
+      pbNotchRef.current.style.backgroundColor = active ? '#22d3ee' : 'rgba(34, 211, 238, 0.75)';
+      pbNotchRef.current.style.boxShadow = active
+        ? '0 0 10px rgba(34, 211, 238, 0.85)'
+        : '0 0 5px rgba(34, 211, 238, 0.4)';
+    }
+    if (pbTextRef.current) {
+      pbTextRef.current.textContent = semitones >= 0 ? `+${semitones.toFixed(1)}` : semitones.toFixed(1);
+      pbTextRef.current.className = `text-[9.5px] font-mono tabular-nums leading-none ${
+        active ? 'text-cyan-300 font-bold' : 'text-slate-400'
+      }`;
+    }
+    if (pbSliderRef.current) {
+      pbSliderRef.current.setAttribute('aria-valuenow', String(Number(semitones.toFixed(1))));
+    }
+  }, []);
+
+  const syncModWheelVisual = useCallback((val: number) => {
+    const pct = Math.round(val * 100);
+    const active = pct > 0;
+    if (modDrumRef.current) {
+      modDrumRef.current.style.backgroundPositionY = `${Math.round((1 - val) * 44)}px`;
+    }
+    if (modNotchRef.current) {
+      modNotchRef.current.style.top = `${10 + (1 - val) * 80}%`;
+      modNotchRef.current.style.backgroundColor = active ? '#fbbf24' : 'rgba(148, 163, 184, 0.7)';
+      modNotchRef.current.style.boxShadow = active ? '0 0 10px rgba(251, 191, 36, 0.85)' : 'none';
+    }
+    if (modTextRef.current) {
+      modTextRef.current.textContent = `${pct}%`;
+      modTextRef.current.className = `text-[9.5px] font-mono tabular-nums leading-none ${
+        active ? 'text-amber-300 font-bold' : 'text-slate-400'
+      }`;
+    }
+    if (modSliderRef.current) {
+      modSliderRef.current.setAttribute('aria-valuenow', String(pct));
+    }
+  }, []);
 
   const registerKeyElem = useCallback((midi: number, el: HTMLDivElement | null) => {
     if (el) {
@@ -151,21 +205,22 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
   const sendPitchBendToChannels = useCallback((norm01: number) => {
     const clamped = clamp01(norm01);
     pitchBendRef.current = clamped;
-    setPitchBend(clamped);
+    syncPitchWheelVisual(clamped);
     channelsRef.current.forEach((ch) => {
       if (!ch.power) return;
       audioEngine.setPitchBend(ch.id, clamped);
     });
-  }, []);
+  }, [syncPitchWheelVisual]);
 
   const sendModulationToChannels = useCallback((norm01: number) => {
     const clamped = clamp01(norm01);
-    setModulation(clamped);
+    modulationRef.current = clamped;
+    syncModWheelVisual(clamped);
     channelsRef.current.forEach((ch) => {
       if (!ch.power) return;
       audioEngine.setMidiCC(ch.id, 1, clamped);
     });
-  }, []);
+  }, [syncModWheelVisual]);
 
   const springReturnPitchBend = useCallback(() => {
     if (pbAnimRafRef.current !== null) {
@@ -511,7 +566,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     modPointerRef.current = {
       id: e.pointerId,
       startY: e.clientY,
-      startVal: modulation,
+      startVal: modulationRef.current,
       trackH,
     };
   };
@@ -537,12 +592,6 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     } catch {}
   };
 
-  const pbSemitones = (pitchBend - 0.5) * 4; // -2.0 .. +2.0 st
-  const pbActive = Math.abs(pitchBend - 0.5) > 0.015;
-  const modPct = Math.round(modulation * 100);
-  const pbNotchTopPct = 10 + (1 - pitchBend) * 80;
-  const modNotchTopPct = 10 + (1 - modulation) * 80;
-
   return (
     <div
       data-vk-deck="true"
@@ -561,11 +610,12 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
           </span>
 
           <div
+            ref={pbSliderRef}
             role="slider"
             aria-label="Pitch Bend"
             aria-valuemin={-2}
             aria-valuemax={2}
-            aria-valuenow={Number(pbSemitones.toFixed(1))}
+            aria-valuenow={0}
             onPointerDown={handlePbPointerDown}
             onPointerMove={handlePbPointerMove}
             onPointerUp={handlePbPointerEnd}
@@ -574,7 +624,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
             onDoubleClick={() => sendPitchBendToChannels(0.5)}
             onWheel={(e) => {
               e.preventDefault();
-              sendPitchBendToChannels(pitchBend + (e.deltaY < 0 ? 0.08 : -0.08));
+              sendPitchBendToChannels(pitchBendRef.current + (e.deltaY < 0 ? 0.08 : -0.08));
             }}
             title="Arraste para cima/baixo (retorno automático ao centro)"
             className="relative flex-1 w-full max-w-[38px] rounded-md bg-[#03050a] border border-white/[0.1] shadow-[inset_0_3px_10px_rgba(0,0,0,0.95)] p-[3px] cursor-ns-resize flex items-stretch justify-center overflow-hidden"
@@ -588,31 +638,32 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
 
             {/* Cylindrical ribbed drum wheel */}
             <div
+              ref={pbDrumRef}
               className="relative w-[22px] h-full rounded-[4px] border border-white/[0.12] overflow-hidden shadow-[inset_0_8px_12px_rgba(0,0,0,0.85),inset_0_-8px_12px_rgba(0,0,0,0.85)]"
               style={{
                 backgroundImage:
                   'repeating-linear-gradient(180deg, #272f41 0px, #272f41 3px, #121722 3px, #121722 6px)',
-                backgroundPositionY: `${Math.round((0.5 - pitchBend) * 44)}px`,
+                backgroundPositionY: '0px',
               }}
             >
               {/* Luminous notch groove */}
               <div
-                style={{ top: `${pbNotchTopPct}%` }}
-                className={`absolute left-0 right-0 -translate-y-1/2 h-[6px] border-y border-black/80 transition-colors duration-75 ${
-                  pbActive
-                    ? 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]'
-                    : 'bg-cyan-400/75 shadow-[0_0_5px_rgba(34,211,238,0.4)]'
-                }`}
+                ref={pbNotchRef}
+                style={{
+                  top: '50%',
+                  backgroundColor: 'rgba(34, 211, 238, 0.75)',
+                  boxShadow: '0 0 5px rgba(34, 211, 238, 0.4)',
+                }}
+                className="absolute left-0 right-0 -translate-y-1/2 h-[6px] border-y border-black/80"
               />
             </div>
           </div>
 
           <span
-            className={`text-[9.5px] font-mono tabular-nums leading-none ${
-              pbActive ? 'text-cyan-300 font-bold' : 'text-slate-400'
-            }`}
+            ref={pbTextRef}
+            className="text-[9.5px] font-mono tabular-nums leading-none text-slate-400"
           >
-            {pbSemitones >= 0 ? `+${pbSemitones.toFixed(1)}` : pbSemitones.toFixed(1)}
+            +0.0
           </span>
         </div>
 
@@ -623,11 +674,12 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
           </span>
 
           <div
+            ref={modSliderRef}
             role="slider"
             aria-label="Modulation"
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={modPct}
+            aria-valuenow={0}
             onPointerDown={handleModPointerDown}
             onPointerMove={handleModPointerMove}
             onPointerUp={handleModPointerEnd}
@@ -636,7 +688,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
             onDoubleClick={() => sendModulationToChannels(0)}
             onWheel={(e) => {
               e.preventDefault();
-              sendModulationToChannels(modulation + (e.deltaY < 0 ? 0.06 : -0.06));
+              sendModulationToChannels(modulationRef.current + (e.deltaY < 0 ? 0.06 : -0.06));
             }}
             title="Arraste para cima/baixo (duplo clique para zerar)"
             className="relative flex-1 w-full max-w-[38px] rounded-md bg-[#03050a] border border-white/[0.1] shadow-[inset_0_3px_10px_rgba(0,0,0,0.95)] p-[3px] cursor-ns-resize flex items-stretch justify-center overflow-hidden"
@@ -650,31 +702,31 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
 
             {/* Cylindrical ribbed drum wheel */}
             <div
+              ref={modDrumRef}
               className="relative w-[22px] h-full rounded-[4px] border border-white/[0.12] overflow-hidden shadow-[inset_0_8px_12px_rgba(0,0,0,0.85),inset_0_-8px_12px_rgba(0,0,0,0.85)]"
               style={{
                 backgroundImage:
                   'repeating-linear-gradient(180deg, #272f41 0px, #272f41 3px, #121722 3px, #121722 6px)',
-                backgroundPositionY: `${Math.round((1 - modulation) * 44)}px`,
+                backgroundPositionY: '44px',
               }}
             >
               {/* Luminous notch groove */}
               <div
-                style={{ top: `${modNotchTopPct}%` }}
-                className={`absolute left-0 right-0 -translate-y-1/2 h-[6px] border-y border-black/80 ${
-                  modPct > 0
-                    ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.85)]'
-                    : 'bg-slate-400/70'
-                }`}
+                ref={modNotchRef}
+                style={{
+                  top: '90%',
+                  backgroundColor: 'rgba(148, 163, 184, 0.7)',
+                }}
+                className="absolute left-0 right-0 -translate-y-1/2 h-[6px] border-y border-black/80"
               />
             </div>
           </div>
 
           <span
-            className={`text-[9.5px] font-mono tabular-nums leading-none ${
-              modPct > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'
-            }`}
+            ref={modTextRef}
+            className="text-[9.5px] font-mono tabular-nums leading-none text-slate-400"
           >
-            {modPct}%
+            0%
           </span>
         </div>
       </div>
@@ -740,4 +792,29 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
       </div>
     </div>
   );
-};
+}, (prev, next) => {
+  if (
+    prev.anySolo !== next.anySolo ||
+    prev.masterMuted !== next.masterMuted ||
+    prev.isLearningSplit !== next.isLearningSplit ||
+    prev.channels.length !== next.channels.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < prev.channels.length; i++) {
+    const a = prev.channels[i];
+    const b = next.channels[i];
+    if (
+      a.id !== b.id ||
+      a.power !== b.power ||
+      a.mute !== b.mute ||
+      a.solo !== b.solo ||
+      a.splitLo !== b.splitLo ||
+      a.splitHi !== b.splitHi ||
+      a.engineType !== b.engineType
+    ) {
+      return false;
+    }
+  }
+  return true;
+});

@@ -110,13 +110,20 @@ type LoadEventListener = (event: NativeLoadSummary) => void;
 class NativeAudioEngineBridge {
   private masterVolume = 0.80;
   private masterMuted = false;
+  private masterBoost = false;
   private drumVolume = 0.80;
   private lastLoadError: string | null = null;
   private nativeLevels: NativeLevelsSnapshot | null = null;
-  private levelPollTimer: ReturnType<typeof setInterval> | null = null;
+  private levelPollTimer: ReturnType<typeof setTimeout> | null = null;
   private levelPollInFlight = false;
-  private eventPollTimer: ReturnType<typeof setInterval> | null = null;
+  private lastAudioActivityAt = 0;
+  private eventPollTimer: ReturnType<typeof setTimeout> | null = null;
   private eventPollInFlight = false;
+  private pendingLoadCount = 0;
+  private lastChannelCfgJson: Map<number, string> = new Map();
+  private lastChannelMixKey: Map<number, string> = new Map();
+  private pendingChannelCfg: Map<number, ChannelFxParams> = new Map();
+  private channelCfgRafId: number | ReturnType<typeof setTimeout> | null = null;
   private loadListeners: Set<LoadEventListener> = new Set();
   private channelPresets: Map<string, ChannelPresetState> = new Map();
 
@@ -156,60 +163,133 @@ class NativeAudioEngineBridge {
     return this.channelPresets.get(channelId) || null;
   }
 
+  private scheduleEventPoll(delayMs: number) {
+    if (!isNativeJuce()) return;
+    if (this.eventPollTimer !== null) {
+      clearTimeout(this.eventPollTimer);
+    }
+    this.eventPollTimer = setTimeout(() => {
+      this.eventPollTimer = null;
+      if (this.eventPollInFlight) {
+        this.scheduleEventPoll(this.pendingLoadCount > 0 ? 80 : 800);
+        return;
+      }
+      if (typeof document !== 'undefined' && document.hidden && this.pendingLoadCount === 0) {
+        this.scheduleEventPoll(800);
+        return;
+      }
+      this.eventPollInFlight = true;
+      let sawEvents = false;
+      nativePollLoadEvents()
+        .then((events) => {
+          sawEvents = events.length > 0;
+          for (const ev of events) {
+            if (ev.status === 'loaded' || ev.status === 'failed' || ev.status === 'cancelled') {
+              this.pendingLoadCount = Math.max(0, this.pendingLoadCount - 1);
+            }
+            if (ev.target === 'channel' && typeof ev.targetIndex === 'number' && ev.targetIndex >= 0) {
+              const chId = this.indexToChannelId(ev.targetIndex);
+              if (ev.status === 'loaded') {
+                this.channelPresets.set(chId, {
+                  libraryId: ev.id,
+                  bank: ev.bank ?? 0,
+                  preset: ev.preset ?? 0,
+                  presetName: ev.presetName || ev.fileName || '',
+                  bankName: ev.bankName,
+                  format: ev.format,
+                  has24Bit: ev.has24Bit,
+                  zoneCount: ev.zoneCount,
+                  availablePresets: ev.availablePresets || [],
+                });
+                this.lastLoadError = null;
+              } else if (ev.status === 'failed') {
+                this.lastLoadError = ev.error || 'Falha ao carregar timbre no motor nativo C++.';
+              }
+            } else if (ev.status === 'failed') {
+              this.lastLoadError = ev.error || 'Falha ao carregar arquivo de audio no motor nativo C++.';
+            }
+
+            this.loadListeners.forEach((fn) => fn(ev));
+          }
+        })
+        .finally(() => {
+          this.eventPollInFlight = false;
+          this.scheduleEventPoll(this.pendingLoadCount > 0 || sawEvents ? 80 : 800);
+        });
+    }, delayMs);
+  }
+
+  private snapshotHasSignal(snap: NativeLevelsSnapshot | null): boolean {
+    if (!snap) return false;
+    if (
+      snap.master[0] > 0.001 ||
+      snap.master[1] > 0.001 ||
+      snap.drum[0] > 0.001 ||
+      snap.drum[1] > 0.001 ||
+      snap.pad[0] > 0.001 ||
+      snap.pad[1] > 0.001
+    ) {
+      return true;
+    }
+    return snap.channels.some((pair) => pair[0] > 0.001 || pair[1] > 0.001);
+  }
+
+  private markAudioActivity() {
+    const now = Date.now();
+    const wasIdle = now - this.lastAudioActivityAt >= 1500;
+    this.lastAudioActivityAt = now;
+    if (wasIdle && !this.levelPollInFlight && isNativeJuce()) {
+      this.scheduleLevelPoll(16);
+    }
+  }
+
+  private scheduleLevelPoll(delayMs: number) {
+    if (!isNativeJuce()) return;
+    if (this.levelPollTimer !== null) {
+      clearTimeout(this.levelPollTimer);
+    }
+    this.levelPollTimer = setTimeout(() => {
+      this.levelPollTimer = null;
+      if (this.levelPollInFlight) {
+        this.scheduleLevelPoll(50);
+        return;
+      }
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.scheduleLevelPoll(600);
+        return;
+      }
+      this.levelPollInFlight = true;
+      nativeGetLevels()
+        .then((snap) => {
+          if (snap) this.nativeLevels = snap;
+        })
+        .finally(() => {
+          this.levelPollInFlight = false;
+          const recentlyActive =
+            this.snapshotHasSignal(this.nativeLevels) ||
+            Date.now() - this.lastAudioActivityAt < 1500;
+          this.scheduleLevelPoll(recentlyActive ? 50 : 250);
+        });
+    }, delayMs);
+  }
+
   private ensurePolling() {
     if (!isNativeJuce()) return;
 
-    if (this.levelPollTimer === null) {
-      this.levelPollTimer = setInterval(() => {
-        if (this.levelPollInFlight) return;
-        this.levelPollInFlight = true;
-        nativeGetLevels()
-          .then((snap) => {
-            if (snap) this.nativeLevels = snap;
-          })
-          .finally(() => {
-            this.levelPollInFlight = false;
-          });
-      }, 33);
+    if (this.levelPollTimer === null && !this.levelPollInFlight) {
+      this.scheduleLevelPoll(50);
     }
 
-    if (this.eventPollTimer === null) {
-      this.eventPollTimer = setInterval(() => {
-        if (this.eventPollInFlight) return;
-        this.eventPollInFlight = true;
-        nativePollLoadEvents()
-          .then((events) => {
-            for (const ev of events) {
-              if (ev.target === 'channel' && typeof ev.targetIndex === 'number' && ev.targetIndex >= 0) {
-                const chId = this.indexToChannelId(ev.targetIndex);
-                if (ev.status === 'loaded') {
-                  this.channelPresets.set(chId, {
-                    libraryId: ev.id,
-                    bank: ev.bank ?? 0,
-                    preset: ev.preset ?? 0,
-                    presetName: ev.presetName || ev.fileName || '',
-                    bankName: ev.bankName,
-                    format: ev.format,
-                    has24Bit: ev.has24Bit,
-                    zoneCount: ev.zoneCount,
-                    availablePresets: ev.availablePresets || [],
-                  });
-                  this.lastLoadError = null;
-                } else if (ev.status === 'failed') {
-                  this.lastLoadError = ev.error || 'Falha ao carregar timbre no motor nativo C++.';
-                }
-              } else if (ev.status === 'failed') {
-                this.lastLoadError = ev.error || 'Falha ao carregar arquivo de audio no motor nativo C++.';
-              }
-
-              this.loadListeners.forEach((fn) => fn(ev));
-            }
-          })
-          .finally(() => {
-            this.eventPollInFlight = false;
-          });
-      }, 80);
+    if (this.eventPollTimer === null && !this.eventPollInFlight) {
+      this.scheduleEventPoll(this.pendingLoadCount > 0 ? 80 : 800);
     }
+  }
+
+  public getSystemStats(): { cpu: number; ramMb: number } {
+    return {
+      cpu: this.nativeLevels?.cpu ?? 0,
+      ramMb: this.nativeLevels?.ram ?? 0,
+    };
   }
 
   public beginPresetTransition() {
@@ -229,7 +309,9 @@ class NativeAudioEngineBridge {
       this.lastLoadError = 'O motor de audio roda 100% em C++ nativo. Abra o app instalado (Windows/macOS) para reproduzir.';
       return { ok: false, error: this.lastLoadError };
     }
+    this.pendingLoadCount += 1;
     this.ensurePolling();
+    this.scheduleEventPoll(80);
     const res = await nativeLoadChannelByLibraryId(
       this.channelIdToIndex(channelId),
       libraryId,
@@ -238,6 +320,7 @@ class NativeAudioEngineBridge {
       nativePath
     );
     if (!res.ok) {
+      this.pendingLoadCount = Math.max(0, this.pendingLoadCount - 1);
       this.lastLoadError = res.error || 'Falha ao solicitar carregamento nativo.';
       return { ok: false, error: this.lastLoadError };
     }
@@ -263,9 +346,12 @@ class NativeAudioEngineBridge {
       return false;
     }
 
+    this.pendingLoadCount += 1;
     this.ensurePolling();
+    this.scheduleEventPoll(80);
     const res = await nativeUploadFile(file, 'channel', this.channelIdToIndex(channelId));
     if (!res.ok) {
+      this.pendingLoadCount = Math.max(0, this.pendingLoadCount - 1);
       this.lastLoadError = res.error || `Nao foi possivel enviar ${file.name} ao motor nativo.`;
       return false;
     }
@@ -274,14 +360,32 @@ class NativeAudioEngineBridge {
 
   public clearChannelBuffer(channelId: string) {
     this.channelPresets.delete(channelId);
+    const chIdx = this.channelIdToIndex(channelId);
+    this.lastChannelCfgJson.delete(chIdx);
+    this.lastChannelMixKey.delete(chIdx);
+    this.pendingChannelCfg.delete(chIdx);
     if (!isNativeJuce()) return;
-    callNativeFireAndForget('stageon_clearChannel', this.channelIdToIndex(channelId));
+    callNativeFireAndForget('stageon_clearChannel', chIdx);
   }
 
-  public setChannelParams(channelId: string, params: ChannelFxParams) {
+  public setChannelMix(
+    channelId: string,
+    power: boolean,
+    mute: boolean,
+    solo: boolean,
+    volume: number,
+    pan: number
+  ) {
     if (!isNativeJuce()) return;
     this.ensurePolling();
     const chIdx = this.channelIdToIndex(channelId);
+    const key = `${power ? 1 : 0}|${mute ? 1 : 0}|${solo ? 1 : 0}|${volume.toFixed(4)}|${pan.toFixed(4)}`;
+    if (this.lastChannelMixKey.get(chIdx) === key) return;
+    this.lastChannelMixKey.set(chIdx, key);
+    callNativeFireAndForget('stageon_setChannelMix', chIdx, power, mute, solo, volume, pan);
+  }
+
+  private flushChannelConfig(chIdx: number, params: ChannelFxParams) {
     const nativeCfg = {
       power: params.nativeMeta?.power ?? true,
       mute: params.nativeMeta?.mute ?? !params.audible,
@@ -327,7 +431,34 @@ class NativeAudioEngineBridge {
       vst3Enabled: params.nativeMeta?.vst3Enabled ?? false,
       vst3Send: params.nativeMeta?.vst3Send ?? 1,
     };
-    callNativeFireAndForget('stageon_setChannelParams', chIdx, JSON.stringify(nativeCfg));
+    const json = JSON.stringify(nativeCfg);
+    if (this.lastChannelCfgJson.get(chIdx) === json) return;
+    this.lastChannelCfgJson.set(chIdx, json);
+    callNativeFireAndForget('stageon_setChannelParams', chIdx, json);
+  }
+
+  public setChannelParams(channelId: string, params: ChannelFxParams) {
+    if (!isNativeJuce()) return;
+    this.ensurePolling();
+    const chIdx = this.channelIdToIndex(channelId);
+    this.pendingChannelCfg.set(chIdx, params);
+    if (this.channelCfgRafId !== null) return;
+
+    const flushAll = () => {
+      this.channelCfgRafId = null;
+      if (this.pendingChannelCfg.size === 0) return;
+      const entries = Array.from(this.pendingChannelCfg.entries());
+      this.pendingChannelCfg.clear();
+      for (const [idx, cfg] of entries) {
+        this.flushChannelConfig(idx, cfg);
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      this.channelCfgRafId = requestAnimationFrame(flushAll);
+    } else {
+      this.channelCfgRafId = setTimeout(flushAll, 16);
+    }
   }
 
   public getChannelLevels(channelId: string): { l: number; r: number } {
@@ -348,6 +479,7 @@ class NativeAudioEngineBridge {
   ): string | null {
     if (!isNativeJuce()) return null;
     this.ensurePolling();
+    this.markAudioActivity();
     const chIdx = this.channelIdToIndex(channelId);
     const vel01 = Math.max(0.05, Math.min(1, velocity / 127));
     callNativeFireAndForget('stageon_noteOn', chIdx, midiNote, vel01);
@@ -390,9 +522,12 @@ class NativeAudioEngineBridge {
       this.lastLoadError = 'O motor de audio e 100% nativo em C++ (sem Web Audio API).';
       return false;
     }
+    this.pendingLoadCount += 1;
     this.ensurePolling();
+    this.scheduleEventPoll(80);
     const res = await nativeUploadFile(file, 'pad', 0);
     if (!res.ok) {
+      this.pendingLoadCount = Math.max(0, this.pendingLoadCount - 1);
       this.lastLoadError = res.error || `Nao foi possivel carregar ${file.name} no pad nativo.`;
       return false;
     }
@@ -423,6 +558,7 @@ class NativeAudioEngineBridge {
   ) {
     if (!isNativeJuce()) return;
     this.ensurePolling();
+    if (enabled) this.markAudioActivity();
     const firstFreq = frequencies[0] || 130.81;
     const baseMidi = Math.round(69 + 12 * Math.log2(firstFreq / 440));
     const rootMidi = Math.max(12, Math.min(108, baseMidi + Math.round(octave) * 12));
@@ -442,9 +578,12 @@ class NativeAudioEngineBridge {
       this.lastLoadError = 'O motor de audio e 100% nativo em C++ (sem Web Audio API).';
       return false;
     }
+    this.pendingLoadCount += 1;
     this.ensurePolling();
+    this.scheduleEventPoll(80);
     const res = await nativeUploadFile(file, 'drum', padIndex);
     if (!res.ok) {
+      this.pendingLoadCount = Math.max(0, this.pendingLoadCount - 1);
       this.lastLoadError = res.error || `Nao foi possivel carregar ${file.name} no pad de bateria.`;
       return false;
     }
@@ -465,6 +604,7 @@ class NativeAudioEngineBridge {
   public triggerDrumPad(padIndex: number, velocity = 127): boolean {
     if (!isNativeJuce()) return false;
     this.ensurePolling();
+    this.markAudioActivity();
     callNativeFireAndForget('stageon_triggerDrumPad', padIndex, Math.max(0.05, Math.min(1, velocity / 127)));
     return true;
   }
@@ -489,13 +629,19 @@ class NativeAudioEngineBridge {
   public setMasterVolume(val: number) {
     this.masterVolume = Math.max(0, Math.min(1, val));
     if (!isNativeJuce()) return;
-    callNativeFireAndForget('stageon_setMaster', this.masterVolume, this.masterMuted);
+    callNativeFireAndForget('stageon_setMaster', this.masterVolume, this.masterMuted, this.masterBoost);
   }
 
   public setMasterMuted(muted: boolean) {
     this.masterMuted = muted;
     if (!isNativeJuce()) return;
-    callNativeFireAndForget('stageon_setMaster', this.masterVolume, this.masterMuted);
+    callNativeFireAndForget('stageon_setMaster', this.masterVolume, this.masterMuted, this.masterBoost);
+  }
+
+  public setMasterBoost(enabled: boolean) {
+    this.masterBoost = enabled;
+    if (!isNativeJuce()) return;
+    callNativeFireAndForget('stageon_setMaster', this.masterVolume, this.masterMuted, this.masterBoost);
   }
 
   public setMasterEq(lowDb: number, midDb: number, highDb: number) {

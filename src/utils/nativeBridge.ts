@@ -50,6 +50,8 @@ export interface NativeLevelsSnapshot {
   drum: [number, number];
   pad: [number, number];
   channels: [number, number][];
+  cpu?: number;
+  ram?: number;
 }
 
 let promiseSeq = 1;

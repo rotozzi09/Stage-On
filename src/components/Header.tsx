@@ -9,10 +9,90 @@ import {
   Plus,
   Check,
   Palette,
+  Zap,
 } from 'lucide-react';
 import { FluidLogoMark, LoopSyncIcon, FxFocusIcon, MidiMapIcon } from './Icons';
 import { AppTheme, PresetSlot } from '../types';
 import { MidiMappable } from '../MidiLearnContext';
+import { audioEngine } from '../audioEngine';
+
+const SystemStatsMeter: React.FC = React.memo(() => {
+  const cpuTextRef = useRef<HTMLSpanElement>(null);
+  const cpuBarRef = useRef<HTMLDivElement>(null);
+  const ramTextRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const update = () => {
+      const { cpu, ramMb } = audioEngine.getSystemStats();
+      const clampedCpu = Math.max(0, Math.min(100, cpu));
+      const cpuLabel = clampedCpu >= 10 ? `${Math.round(clampedCpu)}%` : `${clampedCpu.toFixed(1)}%`;
+      const level = clampedCpu >= 80 ? 'crit' : clampedCpu >= 55 ? 'warn' : 'ok';
+
+      if (cpuTextRef.current) {
+        cpuTextRef.current.textContent = audioEngine.isUsingNativeEngine() ? cpuLabel : '--';
+        cpuTextRef.current.dataset.level = level;
+      }
+      if (cpuBarRef.current) {
+        cpuBarRef.current.style.width = `${audioEngine.isUsingNativeEngine() ? clampedCpu.toFixed(0) : '0'}%`;
+        cpuBarRef.current.dataset.level = level;
+      }
+      if (ramTextRef.current) {
+        if (!audioEngine.isUsingNativeEngine() && ramMb <= 0) {
+          ramTextRef.current.textContent = '--';
+        } else if (ramMb >= 1024) {
+          ramTextRef.current.textContent = `${(ramMb / 1024).toFixed(1)}G`;
+        } else {
+          ramTextRef.current.textContent = `${ramMb}M`;
+        }
+      }
+    };
+
+    update();
+    const timer = setInterval(update, 350);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div
+      data-system-meter="true"
+      className="hidden md:flex flex-col justify-center gap-0.5 h-[42px] min-w-[104px] px-2.5 rounded-xl bg-[#0b1322]/90 border border-white/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] select-none"
+      title="Uso em tempo real do motor C++ (DSP CPU %) e Memória RAM do processo"
+    >
+      <div className="flex items-center justify-between gap-2 leading-none">
+        <span className="text-[9px] font-bold tracking-[0.08em] text-slate-400">CPU</span>
+        <span
+          ref={cpuTextRef}
+          data-cpu-value="true"
+          data-level="ok"
+          className="text-[10.5px] font-mono font-semibold tabular-nums text-emerald-300 data-[level=warn]:text-amber-300 data-[level=crit]:text-rose-400"
+        >
+          --
+        </span>
+      </div>
+      <div className="w-full h-[3px] rounded-full bg-white/[0.08] overflow-hidden">
+        <div
+          ref={cpuBarRef}
+          data-cpu-bar="true"
+          data-level="ok"
+          className="h-full rounded-full transition-[width] duration-200 bg-emerald-400 data-[level=warn]:bg-amber-400 data-[level=crit]:bg-rose-500"
+          style={{ width: '0%' }}
+        />
+      </div>
+      <div className="flex items-center justify-between gap-2 leading-none pt-0.5">
+        <span className="text-[9px] font-bold tracking-[0.08em] text-slate-400">RAM</span>
+        <span
+          ref={ramTextRef}
+          data-ram-value="true"
+          className="text-[10.5px] font-mono font-semibold tabular-nums text-cyan-200"
+        >
+          --
+        </span>
+      </div>
+    </div>
+  );
+});
+
+SystemStatsMeter.displayName = 'SystemStatsMeter';
 
 interface HeaderProps {
   presetName: string;
@@ -39,9 +119,11 @@ interface HeaderProps {
   canAddChannel: boolean;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
+  masterBoost: boolean;
+  onToggleMasterBoost: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = React.memo(({
   presetName,
   onChangePresetName,
   activePresetSlot,
@@ -66,6 +148,8 @@ export const Header: React.FC<HeaderProps> = ({
   canAddChannel,
   theme,
   onChangeTheme,
+  masterBoost,
+  onToggleMasterBoost,
 }) => {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
@@ -112,7 +196,7 @@ export const Header: React.FC<HeaderProps> = ({
           onChange={(e) => onChangePresetName(e.target.value)}
           placeholder={`Preset ${activePresetSlot}`}
           maxLength={80}
-          className="w-[210px] lg:w-[290px] xl:w-[340px] h-[34px] px-3 rounded-[7px] bg-[#0b1322]/85 hover:bg-[#101c30]/90 focus:bg-[#0d182b] border border-white/[0.11] focus:border-cyan-400/60 text-[12.5px] font-medium text-white placeholder:text-slate-500 focus:outline-none backdrop-blur-md transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
+          className="w-[190px] lg:w-[250px] xl:w-[320px] h-[34px] px-3 rounded-[7px] bg-[#0b1322]/95 hover:bg-[#101c30] focus:bg-[#0d182b] border border-white/[0.11] focus:border-cyan-400/60 text-[12.5px] font-medium text-white placeholder:text-slate-500 focus:outline-none transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
           title="Nome do Preset"
         />
 
@@ -177,12 +261,14 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      {/* Right Zone: Settings + MIDI Mapping + Pads + Overflow */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      {/* Right Zone: System CPU/RAM + Settings + MIDI Mapping + Pads + Overflow */}
+      <div className="flex items-center gap-2 lg:gap-2.5 shrink-0">
+        <SystemStatsMeter />
+
         {/* Settings Button (Audio / MIDI / VST3 exclusively here) */}
         <button
           onClick={onOpenSettings}
-          className="flex items-center justify-center w-[42px] h-[42px] rounded-xl bg-[#0b1322]/75 hover:bg-[#101c30]/85 border border-white/[0.11] text-slate-200 hover:text-white backdrop-blur-md transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] cursor-pointer"
+          className="flex items-center justify-center w-[42px] h-[42px] rounded-xl bg-[#0b1322]/90 hover:bg-[#101c30] border border-white/[0.11] text-slate-200 hover:text-white transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] cursor-pointer"
           title="Configurações de Áudio / MIDI / VST3"
         >
           <Settings className="w-[18px] h-[18px] stroke-[1.6]" />
@@ -192,10 +278,10 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={() => setMidiLearnActive(!midiLearnActive)}
-          className={`flex items-center justify-center w-[42px] h-[42px] rounded-xl border backdrop-blur-md transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] cursor-pointer ${
+          className={`flex items-center justify-center w-[42px] h-[42px] rounded-xl border transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] cursor-pointer ${
             midiLearnActive
               ? 'bg-amber-500/20 border-amber-400/70 text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.35)]'
-              : 'bg-[#0b1322]/75 hover:bg-[#101c30]/85 border-white/[0.11] text-slate-200 hover:text-white'
+              : 'bg-[#0b1322]/90 hover:bg-[#101c30] border-white/[0.11] text-slate-200 hover:text-white'
           }`}
           title={
             midiLearnActive
@@ -215,10 +301,10 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <button
             onClick={onTogglePads}
-            className={`flex items-center justify-center w-[42px] h-[42px] rounded-xl border backdrop-blur-md transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] cursor-pointer ${
+            className={`flex items-center justify-center w-[42px] h-[42px] rounded-xl border transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] cursor-pointer ${
               showPads
                 ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300'
-                : 'bg-[#0b1322]/75 hover:bg-[#101c30]/85 border-white/[0.11] text-slate-200 hover:text-white'
+                : 'bg-[#0b1322]/90 hover:bg-[#101c30] border-white/[0.11] text-slate-200 hover:text-white'
             }`}
             title="Abrir / Fechar Continuos Drum Pads"
           >
@@ -230,14 +316,20 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="relative" ref={overflowRef}>
           <button
             onClick={() => setOverflowOpen((v) => !v)}
-            className="flex items-center justify-center w-8 h-[42px] rounded-xl text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors"
-            title="Mais opções"
+            className="relative flex items-center justify-center w-8 h-[42px] rounded-xl text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            title={masterBoost ? 'Mais opções (Ganho Extra +6 dB ativo)' : 'Mais opções'}
           >
             <MoreVertical className="w-5 h-5" />
+            {masterBoost && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2 right-1.5 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+              />
+            )}
           </button>
 
           {overflowOpen && (
-            <div className="absolute right-0 top-[48px] w-60 rounded-xl bg-[#0b1424]/95 border border-white/10 backdrop-blur-xl shadow-2xl py-2 z-50 text-[13px]">
+            <div className="absolute right-0 top-[48px] w-60 rounded-xl bg-[#0b1424]/[0.98] border border-white/12 shadow-2xl py-2 z-50 text-[13px]">
               <button
                 onClick={() => {
                   onPanic();
@@ -311,6 +403,28 @@ export const Header: React.FC<HeaderProps> = ({
 
               <div className="my-1.5 border-t border-white/[0.08]" />
 
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleMasterBoost();
+                  setOverflowOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-4 py-2 transition-colors cursor-pointer ${
+                  masterBoost
+                    ? 'text-amber-300 bg-amber-500/15 hover:bg-amber-500/20 font-semibold'
+                    : 'text-slate-200 hover:bg-white/[0.06]'
+                }`}
+                title="Ativa +6 dB de ganho extra na saída Master com proteção anti-clip (limiter + soft ceiling)"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Zap className={`w-4 h-4 ${masterBoost ? 'text-amber-400' : 'text-amber-400/80'}`} />
+                  <span>Ganho Extra (+6 dB)</span>
+                </span>
+                {masterBoost && <Check className="w-3.5 h-3.5 text-amber-300" />}
+              </button>
+
+              <div className="my-1.5 border-t border-white/[0.08]" />
+
               <div className="px-4 py-1.5" data-theme-menu-section="true">
                 <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400 mb-1.5">
                   <Palette className="w-3.5 h-3.5 text-cyan-400" />
@@ -373,4 +487,18 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
     </header>
   );
-};
+}, (prev, next) =>
+  prev.presetName === next.presetName &&
+  prev.activePresetSlot === next.activePresetSlot &&
+  prev.presetSlots === next.presetSlots &&
+  prev.isStoring === next.isStoring &&
+  prev.flashingPresetSlot === next.flashingPresetSlot &&
+  prev.showSidebar === next.showSidebar &&
+  prev.midiLearnActive === next.midiLearnActive &&
+  prev.showKeyboard === next.showKeyboard &&
+  prev.showPads === next.showPads &&
+  prev.showFxDrawer === next.showFxDrawer &&
+  prev.canAddChannel === next.canAddChannel &&
+  prev.theme === next.theme &&
+  prev.masterBoost === next.masterBoost
+);

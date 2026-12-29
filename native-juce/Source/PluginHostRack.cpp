@@ -60,6 +60,8 @@ void PluginHostRack::prepare(double sampleRate, int maxBlockSize)
     const juce::SpinLock::ScopedLockType lock(audioLock);
     dryScratch.setSize(2, currentBlockSize, false, true, true);
     emptyMidi.ensureSize(64);
+    silentBlocks = 0;
+    rackSleeping = false;
 
     for (auto& slot : slots)
     {
@@ -74,6 +76,8 @@ void PluginHostRack::prepare(double sampleRate, int maxBlockSize)
 void PluginHostRack::release()
 {
     const juce::SpinLock::ScopedLockType lock(audioLock);
+    silentBlocks = 0;
+    rackSleeping = false;
     for (auto& slot : slots)
     {
         if (slot->instance != nullptr)
@@ -108,6 +112,30 @@ void PluginHostRack::processBus(juce::AudioBuffer<float>& fxBus, int numSamples)
     if (n <= 0)
         return;
 
+    // Detect if any audio signal is entering the VST3/AU bus (> -85 dBFS)
+    constexpr float kSilenceThreshold = 5.6234e-5f;
+    float inPeak = 0.0f;
+    const float* inL = fxBus.getReadPointer(0);
+    const float* inR = fxBus.getReadPointer(1);
+    for (int s = 0; s < n; ++s)
+    {
+        const float al = std::abs(inL[s]);
+        const float ar = std::abs(inR[s]);
+        if (al > inPeak) inPeak = al;
+        if (ar > inPeak) inPeak = ar;
+    }
+
+    if (inPeak > kSilenceThreshold)
+    {
+        silentBlocks = 0;
+        rackSleeping = false;
+    }
+    else if (rackSleeping)
+    {
+        fxBus.clear(0, n);
+        return;
+    }
+
     juce::AudioBuffer<float> blockView(fxBus.getArrayOfWritePointers(), 2, n);
 
     for (auto& slot : slots)
@@ -140,6 +168,32 @@ void PluginHostRack::processBus(juce::AudioBuffer<float>& fxBus, int numSamples)
                 outL[s] = dL[s] * dryGain + outL[s] * mix;
                 outR[s] = dR[s] * dryGain + outR[s] * mix;
             }
+        }
+    }
+
+    // Only enter idle sleep after ~9 seconds of < -85 dBFS on BOTH input and output (preserves long tails)
+    if (inPeak <= kSilenceThreshold)
+    {
+        float outPeak = 0.0f;
+        const float* outL = blockView.getReadPointer(0);
+        const float* outR = blockView.getReadPointer(1);
+        for (int s = 0; s < n; ++s)
+        {
+            const float al = std::abs(outL[s]);
+            const float ar = std::abs(outR[s]);
+            if (al > outPeak) outPeak = al;
+            if (ar > outPeak) outPeak = ar;
+        }
+
+        if (outPeak <= kSilenceThreshold)
+        {
+            const int idleLimit = std::max(64, static_cast<int>((9.0 * currentSampleRate) / static_cast<double>(n)));
+            if (++silentBlocks >= idleLimit)
+                rackSleeping = true;
+        }
+        else
+        {
+            silentBlocks = 0;
         }
     }
 }
@@ -291,6 +345,8 @@ LoadedPluginInfo PluginHostRack::loadPluginFromPath(const juce::String& filePath
     {
         const juce::SpinLock::ScopedLockType lock(audioLock);
         slots.push_back(std::move(slot));
+        silentBlocks = 0;
+        rackSleeping = false;
         updateActiveCountLocked();
     }
 
@@ -332,6 +388,8 @@ bool PluginHostRack::setPluginParams(const juce::String& id, bool bypassed, floa
         {
             slot->bypassed.store(bypassed, std::memory_order_relaxed);
             slot->mix.store(std::clamp(mix, 0.0f, 1.0f), std::memory_order_relaxed);
+            silentBlocks = 0;
+            rackSleeping = false;
             updateActiveCountLocked();
             return true;
         }

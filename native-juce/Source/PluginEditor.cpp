@@ -394,6 +394,33 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                 }
                 complete(true);
             })
+        .withNativeFunction("stageon_setChannelMix",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 6)
+                {
+                    audioProcessor.getSampleEngine().setChannelMix(
+                        static_cast<int>(args[0]),
+                        static_cast<bool>(args[1]),
+                        static_cast<bool>(args[2]),
+                        static_cast<bool>(args[3]),
+                        static_cast<float>(args[4]),
+                        static_cast<float>(args[5]));
+                }
+                complete(true);
+            })
+        .withNativeFunction("stageon_setChannelGain",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                if (args.size() >= 3)
+                {
+                    audioProcessor.getSampleEngine().setChannelGain(
+                        static_cast<int>(args[0]),
+                        static_cast<float>(args[1]),
+                        static_cast<float>(args[2]));
+                }
+                complete(true);
+            })
         .withNativeFunction("stageon_setMaster",
             [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {
@@ -401,6 +428,8 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     audioProcessor.getSampleEngine().setMasterVolume(static_cast<float>(args[0]));
                 if (args.size() >= 2)
                     audioProcessor.getSampleEngine().setMasterMuted(static_cast<bool>(args[1]));
+                if (args.size() >= 3)
+                    audioProcessor.getSampleEngine().setMasterBoost(static_cast<bool>(args[2]));
                 complete(true);
             })
         .withNativeFunction("stageon_setMasterEq",
@@ -482,38 +511,34 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
             [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {
                 auto& engine = audioProcessor.getSampleEngine();
-                auto* root = new juce::DynamicObject();
-
                 const auto m = engine.getMasterLevels();
-                juce::Array<juce::var> masterArr;
-                masterArr.add(m.first);
-                masterArr.add(m.second);
-                root->setProperty("master", masterArr);
-
                 const auto d = engine.getDrumLevels();
-                juce::Array<juce::var> drumArr;
-                drumArr.add(d.first);
-                drumArr.add(d.second);
-                root->setProperty("drum", drumArr);
-
                 const auto p = engine.getPadLevels();
-                juce::Array<juce::var> padArr;
-                padArr.add(p.first);
-                padArr.add(p.second);
-                root->setProperty("pad", padArr);
+                const float cpu = engine.getDspCpuPercent();
+                const int ram = engine.getProcessMemoryMb();
 
-                juce::Array<juce::var> chList;
+                juce::String json;
+                json.preallocateBytes(320);
+                json << "{\"master\":[" << juce::String(static_cast<double>(m.first), 3) << ','
+                     << juce::String(static_cast<double>(m.second), 3)
+                     << "],\"drum\":[" << juce::String(static_cast<double>(d.first), 3) << ','
+                     << juce::String(static_cast<double>(d.second), 3)
+                     << "],\"pad\":[" << juce::String(static_cast<double>(p.first), 3) << ','
+                     << juce::String(static_cast<double>(p.second), 3)
+                     << "],\"channels\":[";
+
                 for (int i = 0; i < stageon::SampleEngine::kNumChannels; ++i)
                 {
                     const auto c = engine.getChannelLevels(i);
-                    juce::Array<juce::var> pair;
-                    pair.add(c.first);
-                    pair.add(c.second);
-                    chList.add(pair);
+                    if (i > 0)
+                        json << ',';
+                    json << '[' << juce::String(static_cast<double>(c.first), 3) << ','
+                         << juce::String(static_cast<double>(c.second), 3) << ']';
                 }
-                root->setProperty("channels", chList);
 
-                complete(juce::JSON::toString(juce::var(root), true));
+                json << "],\"cpu\":" << juce::String(static_cast<double>(cpu), 1)
+                     << ",\"ram\":" << juce::String(ram) << '}';
+                complete(json);
             })
         .withNativeFunction("stageon_pollLoadEvents",
             [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)

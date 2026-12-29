@@ -33,7 +33,7 @@ const DELAY_MIN_MS = 20;
 const DELAY_MAX_MS = 1900;
 const FEEDBACK_MAX = 0.88;
 
-export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
+export const EffectsDrawer: React.FC<EffectsDrawerProps> = React.memo(({
   channel,
   channels,
   masterMuted = false,
@@ -75,7 +75,7 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
   const chLabel = channel.name;
 
   return (
-    <div data-theme-surface="effects" className="fixed left-4 right-4 bottom-4 z-40 h-[314px] rounded-2xl bg-[#070f1e]/95 border border-white/[0.14] backdrop-blur-2xl shadow-[0_-12px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none">
+    <div data-theme-surface="effects" className="fixed left-4 right-4 bottom-4 z-40 h-[314px] rounded-2xl bg-[#070f1e]/[0.97] border border-white/[0.14] shadow-[0_-12px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none">
       {/* Drawer Header */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 py-2.5 bg-[#091428]/90 border-b border-white/[0.06] shrink-0">
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
@@ -783,6 +783,8 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
                   valueDisplay={`${Math.round((fx.magic1?.amount ?? 0) * 100)}%`}
                   norm={fx.magic1?.amount ?? 0}
                   defaultNorm={0}
+                  accentColor="#f59e0b"
+                  valueColorClass="text-amber-200"
                   onChangeNorm={(val) =>
                     updateFx({
                       ...fx,
@@ -840,6 +842,8 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
                   valueDisplay={`${Math.round((fx.magic2?.amount ?? 0) * 100)}%`}
                   norm={fx.magic2?.amount ?? 0}
                   defaultNorm={0}
+                  accentColor="#f59e0b"
+                  valueColorClass="text-amber-200"
                   onChangeNorm={(val) =>
                     updateFx({
                       ...fx,
@@ -854,4 +858,20 @@ export const EffectsDrawer: React.FC<EffectsDrawerProps> = ({
       </div>
     </div>
   );
-};
+}, (prev, next) => {
+  if (prev.isOpen !== next.isOpen) return false;
+  if (!next.isOpen) return true;
+  if (prev.masterMuted !== next.masterMuted) return false;
+  if (prev.channel !== next.channel) return false;
+  if (prev.channels.length !== next.channels.length) return false;
+  for (let i = 0; i < prev.channels.length; i++) {
+    if (
+      prev.channels[i].id !== next.channels[i].id ||
+      prev.channels[i].power !== next.channels[i].power ||
+      prev.channels[i].name !== next.channels[i].name
+    ) {
+      return false;
+    }
+  }
+  return true;
+});

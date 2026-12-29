@@ -37,13 +37,17 @@ interface Geometry {
   nodes: MeasuredNode[];
 }
 
-export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
+export const FlowchartLines: React.FC<FlowchartLinesProps> = React.memo(({
   channels,
   showSidebar,
   containerRef,
   masterActive = true,
 }) => {
   const [geom, setGeom] = useState<Geometry | null>(null);
+
+  const powerSignature = channels
+    .map((ch) => `${ch.id}:${ch.power ? 1 : 0}`)
+    .join(',');
 
   const measure = useCallback(() => {
     const originEl = document.querySelector('[data-logo-origin="true"]');
@@ -56,17 +60,19 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
     const nodes: MeasuredNode[] = [];
     let minTop = Infinity;
 
-    channels.forEach((ch) => {
-      const cardEl = document.querySelector(`[data-channel-card="${ch.id}"]`);
+    const entries = powerSignature ? powerSignature.split(',') : [];
+    entries.forEach((entry) => {
+      const [id, pStr] = entry.split(':');
+      const cardEl = document.querySelector(`[data-channel-card="${id}"]`);
       if (!cardEl) return;
       const rect = cardEl.getBoundingClientRect();
       if (rect.top < minTop) minTop = rect.top;
       nodes.push({
-        id: ch.id,
+        id,
         x: Math.round(rect.left + rect.width / 2),
         y: Math.round(rect.top + 1),
-        power: ch.power && masterActive,
-        color: CHANNEL_LINE_COLORS[ch.id] || '#22d3ee',
+        power: pStr === '1' && masterActive,
+        color: CHANNEL_LINE_COLORS[id] || '#22d3ee',
       });
     });
 
@@ -120,7 +126,7 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
         nodes,
       };
     });
-  }, [channels, masterActive]);
+  }, [powerSignature, masterActive]);
 
   useEffect(() => {
     let rafId = 0;
@@ -193,16 +199,6 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
       className="fixed inset-0 pointer-events-none z-20"
       aria-hidden="true"
     >
-      <defs>
-        <filter id="flowGlow" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="1.8" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
       {/* Subtle dim guide rail so disconnected channels still hint the bus route */}
       {nodes.map((node) => (
         <path
@@ -215,51 +211,98 @@ export const FlowchartLines: React.FC<FlowchartLinesProps> = ({
         />
       ))}
 
-      {/* Individual glowing channel lines that extend when ON and retract when OFF */}
-      {nodes.map((node) => (
-        <g key={`branch-${node.id}`}>
-          <path
-            d={buildBranchPath(node.x, node.y)}
-            pathLength={1}
-            fill="none"
-            stroke={node.color}
-            strokeWidth="1.65"
-            strokeLinecap="round"
-            filter="url(#flowGlow)"
-            style={{
-              strokeDasharray: 1,
-              strokeDashoffset: node.power ? 0 : 1,
-              opacity: node.power ? 0.88 : 0.08,
-              transition:
-                'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease',
-            }}
-          />
+      {/* Individual glowing channel lines that extend when ON and retract when OFF (zero-blur dual-stroke) */}
+      {nodes.map((node) => {
+        const d = buildBranchPath(node.x, node.y);
+        return (
+          <g key={`branch-${node.id}`}>
+            <path
+              d={d}
+              pathLength={1}
+              fill="none"
+              stroke={node.color}
+              strokeWidth="4.6"
+              strokeLinecap="round"
+              style={{
+                strokeDasharray: 1,
+                strokeDashoffset: node.power ? 0 : 1,
+                opacity: node.power ? 0.2 : 0,
+                transition:
+                  'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease',
+              }}
+            />
+            <path
+              d={d}
+              pathLength={1}
+              fill="none"
+              stroke={node.color}
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              style={{
+                strokeDasharray: 1,
+                strokeDashoffset: node.power ? 0 : 1,
+                opacity: node.power ? 0.9 : 0.08,
+                transition:
+                  'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease',
+              }}
+            />
 
-          {/* Terminal connection node at top center of each channel card */}
-          <circle
-            cx={node.x}
-            cy={node.y}
-            r={node.power ? 2.8 : 1.5}
-            fill={node.color}
-            filter="url(#flowGlow)"
-            style={{
-              opacity: node.power ? 1 : 0,
-              transition: 'opacity 260ms ease, r 260ms ease',
-              transitionDelay: node.power ? '280ms' : '0ms',
-            }}
-          />
-        </g>
-      ))}
+            {/* Terminal connection node halo & core at top center of each channel card */}
+            <circle
+              cx={node.x}
+              cy={node.y}
+              r={node.power ? 5.6 : 0}
+              fill={node.color}
+              style={{
+                opacity: node.power ? 0.24 : 0,
+                transition: 'opacity 260ms ease, r 260ms ease',
+                transitionDelay: node.power ? '280ms' : '0ms',
+              }}
+            />
+            <circle
+              cx={node.x}
+              cy={node.y}
+              r={node.power ? 2.8 : 1.5}
+              fill={node.color}
+              style={{
+                opacity: node.power ? 1 : 0,
+                transition: 'opacity 260ms ease, r 260ms ease',
+                transitionDelay: node.power ? '280ms' : '0ms',
+              }}
+            />
+          </g>
+        );
+      })}
 
       {/* Origin glowing dot directly under the piano keys icon */}
       <circle
         cx={origin.x}
         cy={origin.y}
+        r={anyActive ? 6.2 : 0}
+        fill="#38bdf8"
+        style={{ opacity: anyActive ? 0.26 : 0, transition: 'opacity 300ms ease, r 300ms ease' }}
+      />
+      <circle
+        cx={origin.x}
+        cy={origin.y}
         r={3}
         fill={anyActive ? '#38bdf8' : '#475569'}
-        filter={anyActive ? 'url(#flowGlow)' : undefined}
         style={{ transition: 'fill 300ms ease' }}
       />
     </svg>
   );
-};
+}, (prev, next) => {
+  if (prev.showSidebar !== next.showSidebar) return false;
+  if (prev.masterActive !== next.masterActive) return false;
+  if (prev.containerRef !== next.containerRef) return false;
+  if (prev.channels.length !== next.channels.length) return false;
+  for (let i = 0; i < prev.channels.length; i++) {
+    if (
+      prev.channels[i].id !== next.channels[i].id ||
+      prev.channels[i].power !== next.channels[i].power
+    ) {
+      return false;
+    }
+  }
+  return true;
+});

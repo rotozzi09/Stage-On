@@ -6,7 +6,9 @@ import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
 import { noteNameToMidi } from '../utils/midiNotes';
 import { computeFaderRatioFromClientY, formatFaderDb, linearPeakToMeterRatio } from '../utils/volumeScale';
-import { RotaryKnob3D } from './FxKnob';
+import { RotaryKnob3D, useInfiniteKnob } from './FxKnob';
+import { HardwareFaderCap } from './HardwareFaderCap';
+import { subscribeMeterTick } from '../utils/meterLoop';
 
 interface ChannelAccent {
   primary: string;
@@ -158,7 +160,7 @@ interface ChannelStripProps {
   onToggleSplitListen?: (channelId: string, bound: 'lo' | 'hi') => void;
 }
 
-export const ChannelStrip: React.FC<ChannelStripProps> = ({
+const ChannelStripInner: React.FC<ChannelStripProps> = ({
   channel,
   isAudible = channel.power && !channel.mute,
   masterMuted = false,
@@ -178,10 +180,15 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
   const accent = ACCENT_PALETTES[paletteKey];
 
   const faderTrackRef = useRef<HTMLDivElement>(null);
+  const faderFillRef = useRef<HTMLDivElement>(null);
+  const faderGlowRef = useRef<HTMLDivElement>(null);
+  const faderCapRef = useRef<HTMLDivElement>(null);
+  const dbReadoutRef = useRef<HTMLDivElement>(null);
   const meterLRef = useRef<HTMLDivElement>(null);
   const meterRRef = useRef<HTMLDivElement>(null);
   const draggingFaderRef = useRef(false);
-  const draggingKnobRef = useRef<{ startY: number; startNorm: number } | null>(null);
+  const liveVolumeRef = useRef(channel.volume);
+  liveVolumeRef.current = channel.volume;
 
   const nameBtnRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -321,16 +328,45 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     onUpdate({ ...channel, knobTarget: next });
   };
 
-  const knobNorm = getKnobNormValue(knobTarget);
+  const propKnobNorm = getKnobNormValue(knobTarget);
+  const {
+    visualNorm: knobNorm,
+    angleDeg: knobAngleDeg,
+    handlers: knobHandlers,
+  } = useInfiniteKnob({
+    norm: propKnobNorm,
+    defaultNorm: knobTarget === 'cutoff' ? 1 : 0,
+    disabled: !effectivePower,
+    pixelsPerTurn: 110,
+    wheelStep: 0.04,
+    resetKey: `${channel.id}:${knobTarget}`,
+    onChangeNorm: (nextNorm) => applyKnobNormValue(knobTarget, nextNorm),
+  });
+
   const knobDisplayValue = (() => {
     if (knobTarget === 'cutoff') {
-      const hz = channel.engineParams.cutoff ?? CUTOFF_MAX;
+      const hz =
+        knobNorm !== propKnobNorm
+          ? normToCutoff(knobNorm)
+          : (channel.engineParams.cutoff ?? CUTOFF_MAX);
       return hz >= 1000 ? `${(hz / 1000).toFixed(1)}kHz` : `${Math.round(hz)}Hz`;
     }
     return `${Math.round(knobNorm * 100)}%`;
   })();
 
-  // Sync live channel volume, pan, complete FX chain, and mute/solo/power to real audio bus
+  // Lock-free fast path for faders, pan, mute, solo, and power (zero JSON / zero audio lock)
+  useEffect(() => {
+    audioEngine.setChannelMix(
+      channel.id,
+      channel.power,
+      channel.mute,
+      channel.solo,
+      channel.volume,
+      channel.pan
+    );
+  }, [channel.id, channel.power, channel.mute, channel.solo, channel.volume, channel.pan]);
+
+  // Sync FX chain, filter cutoff/resonance, MIDI routing, and VST3 bus config (rAF-batched)
   useEffect(() => {
     audioEngine.setChannelParams(channel.id, {
       volume: channel.volume,
@@ -404,11 +440,10 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
         vst3Send: channel.vst3Send ?? 1,
       },
     });
+    // Mix fields (volume/pan/power/mute/solo) sync lock-free above; latest values still piggyback here when FX/routing changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     channel.id,
-    channel.power,
-    channel.mute,
-    channel.solo,
     channel.midiChannel,
     channel.vst3Enabled,
     channel.vst3Send,
@@ -418,22 +453,19 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     channel.plusOctave,
     channel.plusOctaveShift,
     channel.transpose,
-    channel.volume,
-    channel.pan,
     channel.engineParams.cutoff,
     channel.engineParams.resonance,
     channel.fxChain,
-    isAudible,
-    masterMuted,
   ]);
 
-  // Real-time stereo peak meters driven exclusively by actual audio sounding on this channel
+  // Real-time stereo peak meters driven by centralized rAF hub
   useEffect(() => {
-    let rafId = 0;
     let displayL = 0;
     let displayR = 0;
+    let lastPctL = -1;
+    let lastPctR = -1;
 
-    const tick = () => {
+    const unsubscribe = subscribeMeterTick(() => {
       const levels = isAudible && !masterMuted ? audioEngine.getChannelLevels(channel.id) : { l: 0, r: 0 };
 
       displayL = levels.l > displayL ? levels.l : displayL * 0.84;
@@ -442,32 +474,49 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
       if (displayL < 0.005) displayL = 0;
       if (displayR < 0.005) displayR = 0;
 
-      if (meterLRef.current) {
-        meterLRef.current.style.height = `${linearPeakToMeterRatio(displayL) * 100}%`;
-        meterLRef.current.style.boxShadow =
-          displayL > 0 ? `0 0 8px ${accent.glow}` : 'none';
-      }
-      if (meterRRef.current) {
-        meterRRef.current.style.height = `${linearPeakToMeterRatio(displayR) * 100}%`;
-        meterRRef.current.style.boxShadow =
-          displayR > 0 ? `0 0 8px ${accent.glow}` : 'none';
+      const pctL = Math.round(linearPeakToMeterRatio(displayL) * 200) / 2;
+      if (meterLRef.current && pctL !== lastPctL) {
+        lastPctL = pctL;
+        meterLRef.current.style.transform = `scaleY(${(pctL / 100).toFixed(3)})`;
       }
 
-      rafId = requestAnimationFrame(tick);
-    };
+      const pctR = Math.round(linearPeakToMeterRatio(displayR) * 200) / 2;
+      if (meterRRef.current && pctR !== lastPctR) {
+        lastPctR = pctR;
+        meterRRef.current.style.transform = `scaleY(${(pctR / 100).toFixed(3)})`;
+      }
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [channel.id, isAudible, masterMuted, accent.glow]);
+      return displayL > 0 || displayR > 0;
+    });
+
+    return unsubscribe;
+  }, [channel.id, isAudible, masterMuted]);
 
   const dbValue = formatFaderDb(channel.volume);
+
+  const applyFaderDom = (vol: number) => {
+    const h = vol <= 0.005 ? '0px' : `calc(${vol} * (100% - 38px) + 19px)`;
+    if (faderFillRef.current) faderFillRef.current.style.height = h;
+    if (faderGlowRef.current) faderGlowRef.current.style.height = h;
+    if (faderCapRef.current) faderCapRef.current.style.bottom = `calc(${vol} * (100% - 38px))`;
+    if (dbReadoutRef.current) dbReadoutRef.current.textContent = formatFaderDb(vol);
+  };
 
   const updateVolumeFromClientY = (clientY: number) => {
     if (!effectivePower) return;
     const el = faderTrackRef.current;
     if (!el) return;
     const clamped = computeFaderRatioFromClientY(el.getBoundingClientRect(), clientY);
-    onUpdate({ ...channel, volume: clamped });
+    liveVolumeRef.current = clamped;
+    audioEngine.setChannelMix(
+      channel.id,
+      channel.power,
+      channel.mute,
+      channel.solo,
+      clamped,
+      channel.pan
+    );
+    applyFaderDom(clamped);
   };
 
   const handleFaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -484,33 +533,17 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
   };
 
   const handleFaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const wasDragging = draggingFaderRef.current;
     draggingFaderRef.current = false;
+    if (wasDragging) {
+      onUpdate({ ...channel, volume: liveVolumeRef.current });
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
   };
 
-  const handleKnobPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!effectivePower) return;
-    e.preventDefault();
-    draggingKnobRef.current = { startY: e.clientY, startNorm: knobNorm };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handleKnobPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!effectivePower || !draggingKnobRef.current) return;
-    const dy = draggingKnobRef.current.startY - e.clientY;
-    applyKnobNormValue(knobTarget, draggingKnobRef.current.startNorm + dy / 110);
-  };
-
-  const handleKnobPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    draggingKnobRef.current = null;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {}
-  };
-
-  // Handled by RotaryKnob3D (sweeps from -135 deg to +135 deg)
+  // Infinite rotary knob interaction handled by useInfiniteKnob + RotaryKnob3D
 
   const resolvedWallpaper = (() => {
     const raw = channel.engineParams.imagePath;
@@ -575,7 +608,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               }}
             />
             <div
-              className="absolute inset-0 pointer-events-none mix-blend-color opacity-35"
+              className="absolute inset-0 pointer-events-none opacity-[0.18]"
               style={{ backgroundColor: accent.primary }}
             />
           </>
@@ -728,7 +761,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
                   if (!effectivePower) return;
                   onOpenTimbrePicker(channel.id);
                 }}
-                className={`flex items-center justify-center w-[24px] h-[24px] rounded-md border backdrop-blur-sm transition-all shrink-0 ${
+                className={`flex items-center justify-center w-[24px] h-[24px] rounded-md border transition-all shrink-0 ${
                   effectivePower
                     ? 'bg-black/60 hover:bg-black/80 border-white/20 hover:border-white/40 text-white cursor-pointer'
                     : 'bg-black/40 border-white/10 text-slate-500 opacity-50 cursor-not-allowed pointer-events-none'
@@ -1014,8 +1047,20 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             }`}
             title={effectivePower ? 'Arraste para ajustar volume (duplo clique para resetar)' : 'Canal desabilitado'}
           >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0.5 inset-y-[18px] opacity-30"
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(180deg, rgba(255,255,255,0.45) 0px, rgba(255,255,255,0.45) 1px, transparent 1px, transparent 14px)',
+                maskImage: 'linear-gradient(90deg, black 0%, black 28%, transparent 28%, transparent 72%, black 72%, black 100%)',
+                WebkitMaskImage: 'linear-gradient(90deg, black 0%, black 28%, transparent 28%, transparent 72%, black 72%, black 100%)',
+              }}
+            />
+
             <div className="relative w-[6px] h-full rounded-full bg-[#03060d] border border-white/[0.12] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)] overflow-hidden">
               <div
+                ref={faderFillRef}
                 className="absolute bottom-0 left-0 right-0 rounded-full"
                 style={{
                   height:
@@ -1029,31 +1074,28 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
             </div>
 
             <div
+              ref={faderGlowRef}
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-0 w-[8px] rounded-full opacity-55 blur-[5px]"
+              className="pointer-events-none absolute bottom-0 w-[14px] rounded-full opacity-40"
               style={{
                 height:
                   channel.volume <= 0.005
                     ? '0px'
                     : `calc(${channel.volume} * (100% - 38px) + 19px)`,
-                backgroundColor: accent.primary,
+                background: `linear-gradient(90deg, transparent 0%, ${accent.primary} 50%, transparent 100%)`,
               }}
             />
 
             <div
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[26px] h-[38px] rounded-[6px] flex items-center justify-center"
+              ref={faderCapRef}
+              data-fader-cap="true"
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[28px] h-[38px] rounded-[4px]"
               style={{
                 bottom: `calc(${channel.volume} * (100% - 38px))`,
-                background: accent.capGradient,
-                boxShadow: `0 6px 14px rgba(0,0,0,0.72), 0 0 16px ${accent.glow}, inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 3px rgba(0,0,0,0.35)`,
-                border: '1px solid rgba(255,255,255,0.35)',
+                boxShadow: `0 7px 14px rgba(0,0,0,0.82), 0 0 14px ${accent.glow}`,
               }}
             >
-              <span
-                aria-hidden="true"
-                className="absolute top-0.5 left-1 right-1 h-[12px] rounded-sm bg-gradient-to-b from-white/40 to-transparent"
-              />
-              <span className="relative z-10 w-[20px] h-[2px] rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)]" />
+              <HardwareFaderCap primary={accent.primary} secondary={accent.secondary} />
             </div>
           </div>
         </MidiMappable>
@@ -1082,21 +1124,21 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
 
             <div
               ref={meterLRef}
-              className="relative flex-1 rounded-[2px]"
+              className="relative flex-1 h-full rounded-[2px] origin-bottom will-change-transform"
               style={{
-                height: '0%',
+                transform: 'scaleY(0)',
+                transformOrigin: 'bottom center',
                 background: `linear-gradient(180deg, ${accent.text} 0%, ${accent.primary} 42%, ${accent.secondary} 100%)`,
-                boxShadow: 'none',
               }}
             />
 
             <div
               ref={meterRRef}
-              className="relative flex-1 rounded-[2px]"
+              className="relative flex-1 h-full rounded-[2px] origin-bottom will-change-transform"
               style={{
-                height: '0%',
+                transform: 'scaleY(0)',
+                transformOrigin: 'bottom center',
                 background: `linear-gradient(180deg, ${accent.text} 0%, ${accent.primary} 42%, ${accent.secondary} 100%)`,
-                boxShadow: 'none',
               }}
             />
           </div>
@@ -1104,7 +1146,10 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
       </div>
 
       {/* Right-aligned dB numeric readout */}
-      <div className="px-3.5 pt-0.5 pb-1 text-right font-mono tabular-nums text-[10.5px] font-medium text-slate-300/90 shrink-0">
+      <div
+        ref={dbReadoutRef}
+        className="px-3.5 pt-0.5 pb-1 text-right font-mono tabular-nums text-[10.5px] font-medium text-slate-300/90 shrink-0"
+      >
         {dbValue}
       </div>
 
@@ -1122,31 +1167,19 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           badgeClassName="-top-2 -left-1"
         >
           <div
-            onPointerDown={handleKnobPointerDown}
-            onPointerMove={handleKnobPointerMove}
-            onPointerUp={handleKnobPointerUp}
-            onPointerCancel={handleKnobPointerUp}
-            onDoubleClick={() => {
-              if (!effectivePower) return;
-              applyKnobNormValue(knobTarget, knobTarget === 'cutoff' ? 1 : 0);
-            }}
-            onWheel={(e) => {
-              if (!effectivePower) return;
-              e.preventDefault();
-              const delta = e.deltaY < 0 ? 0.04 : -0.04;
-              applyKnobNormValue(knobTarget, knobNorm + delta);
-            }}
+            {...knobHandlers}
             className={`relative w-[48px] h-[48px] shrink-0 touch-none flex items-center justify-center ${
               effectivePower ? 'cursor-ns-resize' : 'cursor-not-allowed'
             }`}
             title={
               effectivePower
-                ? `Arraste para ajustar ${KNOB_LABELS[knobTarget]} (duplo clique para resetar)`
+                ? `Arraste para ajustar ${KNOB_LABELS[knobTarget]} (giro infinito; duplo clique para resetar)`
                 : 'Canal desabilitado'
             }
           >
             <RotaryKnob3D
               norm={knobNorm}
+              angleDeg={knobAngleDeg}
               accentColor={accent.primary}
               idPrefix={`chKnob-${channel.id}`}
             />
@@ -1272,7 +1305,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
               width: menuPos.width,
               zIndex: 80,
             }}
-            className="rounded-xl bg-[#071122]/95 border border-white/[0.16] shadow-[0_16px_42px_rgba(0,0,0,0.8)] backdrop-blur-xl overflow-hidden select-none"
+            className="rounded-xl bg-[#071122]/[0.98] border border-white/[0.16] shadow-[0_16px_42px_rgba(0,0,0,0.8)] overflow-hidden select-none"
           >
             <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.08] bg-[#040914]/90 text-[10px] font-mono text-slate-400">
               <span>TIMBRES DA PASTA</span>
@@ -1314,3 +1347,28 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
     </div>
   );
 };
+
+function areChannelStripPropsEqual(prev: ChannelStripProps, next: ChannelStripProps): boolean {
+  if (
+    prev.channel !== next.channel ||
+    prev.isAudible !== next.isAudible ||
+    prev.masterMuted !== next.masterMuted ||
+    prev.isFxSelected !== next.isFxSelected ||
+    prev.listeningSplitBound !== next.listeningSplitBound
+  ) {
+    return false;
+  }
+  const pt = prev.availableTimbres ?? [];
+  const nt = next.availableTimbres ?? [];
+  if (pt !== nt) {
+    if (pt.length !== nt.length) return false;
+    if (pt.length > 0) {
+      if (pt[0]?.id !== nt[0]?.id || pt[pt.length - 1]?.id !== nt[nt.length - 1]?.id) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export const ChannelStrip = React.memo(ChannelStripInner, areChannelStripPropsEqual);

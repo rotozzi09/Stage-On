@@ -8,13 +8,13 @@ interface SidebarProps {
   onManageTimbres: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = React.memo(({
   folders,
   onAddFolder,
   onManageTimbres,
 }) => {
   return (
-    <aside className="w-[172px] shrink-0 h-full flex flex-col rounded-2xl bg-[#070f1d]/85 border border-white/[0.08] backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] overflow-hidden select-none">
+    <aside className="w-[172px] shrink-0 h-full flex flex-col rounded-2xl bg-[#070f1d]/[0.94] border border-white/[0.08] shadow-[0_12px_40px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] overflow-hidden select-none">
       {/* Category List — compact width, no category icons, uppercase names */}
       <nav className="flex-1 overflow-y-auto fluid-scroll py-2.5 px-2 space-y-1">
         {TIMBRE_CATEGORIES.map((cat) => {
@@ -61,4 +61,4 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
     </aside>
   );
-};
+});

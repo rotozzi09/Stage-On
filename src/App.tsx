@@ -37,6 +37,7 @@ import { TimbreManagerModal } from './components/TimbreManagerModal';
 import { TimbrePickerModal } from './components/TimbrePickerModal';
 import { Vst3Modal } from './components/Vst3Modal';
 import { FlowchartLines } from './components/FlowchartLines';
+import { SharedKnobSvgDefs } from './components/FxKnob';
 import { audioEngine } from './audioEngine';
 import { midiToNoteName, noteNameToMidi, isMidiInChannelSplit } from './utils/midiNotes';
 import {
@@ -151,12 +152,14 @@ const INITIAL_DRUM_PADS: DrumPadState = {
 };
 
 const PRESET_STORAGE_KEY = 'stage_on_preset_slots_v1';
+const PRESET_VST_STORAGE_PREFIX = 'stageon_preset_vst_v1_';
 const MIDI_MAPPINGS_STORAGE_KEY = 'stage_on_midi_mappings_v1';
 const TIMBRE_FOLDERS_STORAGE_KEY = 'stage_on_timbre_folders_v1';
 const PERF_STORAGE_KEY = 'stageon_perf_settings_v1';
 const VST_RACK_STORAGE_KEY = 'stageon_vst_rack_v1';
 const THEME_STORAGE_KEY = 'stageon_theme_v1';
 const SETLIST_NAME_STORAGE_KEY = 'stageon_setlist_name_v1';
+const MASTER_BOOST_STORAGE_KEY = 'stageon_master_boost_v1';
 
 const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettingsState = {
   bpm: 120,
@@ -306,6 +309,34 @@ const createDefaultPresetSlots = (): PresetSlot[] =>
     masterMuted: false,
   }));
 
+const getPresetVstRackKey = (slotNumber: number) => `${PRESET_VST_STORAGE_PREFIX}${slotNumber}`;
+
+const readPresetSlotVstRack = (slotNumber: number, legacyInline?: unknown): string | undefined => {
+  try {
+    const dedicated = localStorage.getItem(getPresetVstRackKey(slotNumber));
+    if (typeof dedicated === 'string') return dedicated;
+  } catch {
+    // Ignore storage read errors
+  }
+  return typeof legacyInline === 'string' ? legacyInline : undefined;
+};
+
+const writePresetSlotVstRack = (slotNumber: number, rackJson?: string) => {
+  try {
+    const key = getPresetVstRackKey(slotNumber);
+    if (typeof rackJson === 'string') {
+      localStorage.setItem(key, rackJson);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const serializePresetSlotsForStorage = (slots: PresetSlot[]) =>
+  slots.map(({ vstRackJson: _omitVstRack, ...rest }) => rest);
+
 const loadInitialPresetSlots = (): PresetSlot[] => {
   const defaults = createDefaultPresetSlots();
   try {
@@ -329,7 +360,7 @@ const loadInitialPresetSlots = (): PresetSlot[] => {
           ? clonePerformanceSettings(match.performanceSettings)
           : undefined,
         vstPlugins: Array.isArray(match.vstPlugins) ? cloneVstPlugins(match.vstPlugins) : undefined,
-        vstRackJson: typeof match.vstRackJson === 'string' ? match.vstRackJson : undefined,
+        vstRackJson: readPresetSlotVstRack(def.slot, match.vstRackJson),
         selectedFxChannelId:
           typeof match.selectedFxChannelId === 'string' ? match.selectedFxChannelId : undefined,
       };
@@ -340,23 +371,47 @@ const loadInitialPresetSlots = (): PresetSlot[] => {
 };
 
 export default function App() {
-  const [presetSlots, setPresetSlots] = useState<PresetSlot[]>(loadInitialPresetSlots);
+  const initialPresetSlotsRef = useRef<PresetSlot[] | null>(null);
+  const getInitialPresetSlots = () => {
+    if (!initialPresetSlotsRef.current) {
+      initialPresetSlotsRef.current = loadInitialPresetSlots();
+    }
+    return initialPresetSlotsRef.current;
+  };
+
+  const [presetSlots, setPresetSlots] = useState<PresetSlot[]>(getInitialPresetSlots);
   const [activePresetSlot, setActivePresetSlot] = useState<number>(1);
-  const [presetName, setPresetName] = useState<string>(() => loadInitialPresetSlots()[0]?.name || 'Preset 1');
+  const [presetName, setPresetName] = useState<string>(() => getInitialPresetSlots()[0]?.name || 'Preset 1');
   const [isStoring, setIsStoring] = useState<boolean>(false);
   const [flashingPresetSlot, setFlashingPresetSlot] = useState<number | null>(null);
 
   const [channels, setChannels] = useState<ChannelState[]>(() =>
-    cloneChannels(loadInitialPresetSlots()[0]?.channels || INITIAL_CHANNELS)
+    cloneChannels(getInitialPresetSlots()[0]?.channels || INITIAL_CHANNELS)
   );
   const [masterVolume, setMasterVolume] = useState<number>(
-    () => loadInitialPresetSlots()[0]?.masterVolume ?? 0.80
+    () => getInitialPresetSlots()[0]?.masterVolume ?? 0.80
   );
   const [masterMuted, setMasterMuted] = useState<boolean>(
-    () => loadInitialPresetSlots()[0]?.masterMuted ?? false
+    () => getInitialPresetSlots()[0]?.masterMuted ?? false
   );
+  const [masterBoost, setMasterBoost] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MASTER_BOOST_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    audioEngine.setMasterBoost(masterBoost);
+    try {
+      localStorage.setItem(MASTER_BOOST_STORAGE_KEY, masterBoost ? 'true' : 'false');
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [masterBoost]);
   const [vstPlugins, setVstPlugins] = useState<Vst3PluginSlot[]>(() =>
-    cloneVstPlugins(loadInitialPresetSlots()[0]?.vstPlugins)
+    cloneVstPlugins(getInitialPresetSlots()[0]?.vstPlugins)
   );
 
   const [appTheme, setAppTheme] = useState<AppTheme>(() => {
@@ -400,7 +455,7 @@ export default function App() {
   }, [appTheme]);
 
   const [performanceSettings, setPerformanceSettings] = useState<PerformanceSettingsState>(() => {
-    const slot1 = loadInitialPresetSlots()[0];
+    const slot1 = getInitialPresetSlots()[0];
     if (slot1?.stored && slot1.performanceSettings) {
       return clonePerformanceSettings(slot1.performanceSettings);
     }
@@ -880,8 +935,14 @@ export default function App() {
 
         audioEngine.beginPresetTransition();
         setPresetSlots(sanitized);
+        sanitized.forEach((slotItem) => {
+          writePresetSlotVstRack(slotItem.slot, slotItem.vstRackJson);
+        });
         try {
-          localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(sanitized));
+          localStorage.setItem(
+            PRESET_STORAGE_KEY,
+            JSON.stringify(serializePresetSlotsForStorage(sanitized))
+          );
         } catch {
           // Ignore storage quota errors
         }
@@ -999,15 +1060,15 @@ export default function App() {
   const [isVst3Open, setIsVst3Open] = useState<boolean>(false);
   const [timbreFolders, setTimbreFolders] = useState<TimbreFolder[]>(loadInitialTimbreFolders);
   const [pads, setPads] = useState<ContinuousPadState>(() =>
-    clonePads(loadInitialPresetSlots()[0]?.pads || INITIAL_PADS)
+    clonePads(getInitialPresetSlots()[0]?.pads || INITIAL_PADS)
   );
   const [drumPads, setDrumPads] = useState<DrumPadState>(() =>
-    cloneDrumPads(loadInitialPresetSlots()[0]?.drumPads)
+    cloneDrumPads(getInitialPresetSlots()[0]?.drumPads)
   );
   const [lastDrumHit, setLastDrumHit] = useState<{ index: number; ts: number } | null>(null);
-  const [showSidebar, setShowSidebar] = useState<boolean>(true);
+  const [showSidebar, setShowSidebar] = useState<boolean>(false);
   const [selectedFxChannelId, setSelectedFxChannelId] = useState<string>(
-    () => loadInitialPresetSlots()[0]?.selectedFxChannelId || 'ch1'
+    () => getInitialPresetSlots()[0]?.selectedFxChannelId || 'ch1'
   );
   const [showFxDrawer, setShowFxDrawer] = useState<boolean>(false);
   const [showKeyboard, setShowKeyboard] = useState<boolean>(false);
@@ -1862,8 +1923,12 @@ export default function App() {
     setActivePresetSlot(slotNumber);
     setIsStoring(false);
 
+    writePresetSlotVstRack(slotNumber, vstRackJson);
     try {
-      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(updatedSlots));
+      localStorage.setItem(
+        PRESET_STORAGE_KEY,
+        JSON.stringify(serializePresetSlotsForStorage(updatedSlots))
+      );
     } catch {
       // Ignore storage quota errors
     }
@@ -2702,6 +2767,7 @@ export default function App() {
       }}
     >
     <div className="flex flex-col h-screen w-screen overflow-hidden fluid-stage-bg text-slate-100">
+      <SharedKnobSvgDefs />
       {/* Hidden OS Folder Picker (supports selecting folders via webkitdirectory) */}
       <input
         ref={folderInputRef}
@@ -2751,6 +2817,8 @@ export default function App() {
         canAddChannel={channels.length < 7}
         theme={appTheme}
         onChangeTheme={setAppTheme}
+        masterBoost={masterBoost}
+        onToggleMasterBoost={() => setMasterBoost((b) => !b)}
       />
 
       {/* Flowchart Signal Lines from Piano Keys Icon to every Channel Card & MASTER */}
@@ -2814,6 +2882,7 @@ export default function App() {
           <MasterStrip
             masterVolume={masterVolume}
             masterMuted={masterMuted}
+            masterBoost={masterBoost}
             onChangeMasterVolume={setMasterVolume}
             onToggleMasterMute={() => setMasterMuted((m) => !m)}
             onOpenVst3={() => setIsVst3Open(true)}
@@ -2837,7 +2906,7 @@ export default function App() {
 
       {/* Floating MIDI Learn Action Bar (only visible while MIDI Mapping mode is active) */}
       {midiLearnActive && (
-        <div data-theme-surface="midi-banner" className="fixed top-[74px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#070f1e]/95 border border-amber-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(245,158,11,0.22)] backdrop-blur-xl text-xs select-none">
+        <div data-theme-surface="midi-banner" className="fixed top-[74px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#070f1e]/[0.98] border border-amber-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(245,158,11,0.22)] text-xs select-none">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
               armedTarget ? 'bg-amber-400 animate-ping' : 'bg-amber-400'

@@ -80,6 +80,8 @@ private:
 
     double currentSampleRate = 48000.0;
     int currentBlockSize = 512;
+    int silentBlocks = 0;
+    bool rackSleeping = false;
     std::atomic<int> activeCount { 0 };
     std::atomic<uint64_t> idSeq { 1 };
 };
