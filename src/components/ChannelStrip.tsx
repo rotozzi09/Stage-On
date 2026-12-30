@@ -5,7 +5,13 @@ import { ChannelState, KnobTarget, TimbreFileEntry, TIMBRE_CATEGORIES } from '..
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
 import { noteNameToMidi } from '../utils/midiNotes';
-import { computeFaderRatioFromClientY, formatFaderDb, linearPeakToMeterRatio } from '../utils/volumeScale';
+import {
+  computeFaderRatioFromClientY,
+  FADER_CAP_HALF_PX,
+  FADER_CAP_HEIGHT_PX,
+  formatFaderDb,
+  linearPeakToMeterRatio,
+} from '../utils/volumeScale';
 import { RotaryKnob3D, useInfiniteKnob } from './FxKnob';
 import { HardwareFaderCap } from './HardwareFaderCap';
 import { subscribeMeterTick } from '../utils/meterLoop';
@@ -495,10 +501,10 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
   const dbValue = formatFaderDb(channel.volume);
 
   const applyFaderDom = (vol: number) => {
-    const h = vol <= 0.005 ? '0px' : `calc(${vol} * (100% - 38px) + 19px)`;
+    const h = vol <= 0.005 ? '0px' : `calc(${vol} * (100% - ${FADER_CAP_HEIGHT_PX}px) + ${FADER_CAP_HALF_PX}px)`;
     if (faderFillRef.current) faderFillRef.current.style.height = h;
     if (faderGlowRef.current) faderGlowRef.current.style.height = h;
-    if (faderCapRef.current) faderCapRef.current.style.bottom = `calc(${vol} * (100% - 38px))`;
+    if (faderCapRef.current) faderCapRef.current.style.bottom = `calc(${vol} * (100% - ${FADER_CAP_HEIGHT_PX}px))`;
     if (dbReadoutRef.current) dbReadoutRef.current.textContent = formatFaderDb(vol);
   };
 
@@ -1049,7 +1055,7 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
           >
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0.5 inset-y-[18px] opacity-30"
+              className="pointer-events-none absolute inset-x-0.5 inset-y-[27px] opacity-30"
               style={{
                 backgroundImage:
                   'repeating-linear-gradient(180deg, rgba(255,255,255,0.45) 0px, rgba(255,255,255,0.45) 1px, transparent 1px, transparent 14px)',
@@ -1066,7 +1072,7 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
                   height:
                     channel.volume <= 0.005
                       ? '0px'
-                      : `calc(${channel.volume} * (100% - 38px) + 19px)`,
+                      : `calc(${channel.volume} * (100% - ${FADER_CAP_HEIGHT_PX}px) + ${FADER_CAP_HALF_PX}px)`,
                   background: `linear-gradient(180deg, #e0f7ff 0%, ${accent.primary} 22%, ${accent.secondary} 100%)`,
                   boxShadow: `0 0 12px ${accent.glow}`,
                 }}
@@ -1081,7 +1087,7 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
                 height:
                   channel.volume <= 0.005
                     ? '0px'
-                    : `calc(${channel.volume} * (100% - 38px) + 19px)`,
+                    : `calc(${channel.volume} * (100% - ${FADER_CAP_HEIGHT_PX}px) + ${FADER_CAP_HALF_PX}px)`,
                 background: `linear-gradient(90deg, transparent 0%, ${accent.primary} 50%, transparent 100%)`,
               }}
             />
@@ -1089,9 +1095,9 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
             <div
               ref={faderCapRef}
               data-fader-cap="true"
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[28px] h-[38px] rounded-[4px]"
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[28px] h-[54px] rounded-[4px]"
               style={{
-                bottom: `calc(${channel.volume} * (100% - 38px))`,
+                bottom: `calc(${channel.volume} * (100% - ${FADER_CAP_HEIGHT_PX}px))`,
                 boxShadow: `0 7px 14px rgba(0,0,0,0.82), 0 0 14px ${accent.glow}`,
               }}
             >

@@ -944,10 +944,10 @@ html[data-theme="cartoon"] [data-theme-surface="pads"] div[class*="blur-[5px]"] 
   display: none !important;
 }
 
-html[data-theme="cartoon"] [data-theme-surface="pads"] div[class*="w-[26px] h-[38px]"] {
-  border: 2.5px solid #18181b !important;
+html[data-theme="cartoon"] [data-theme-surface="pads"] [data-fader-cap="true"] {
+  border: 2px solid #18181b !important;
   box-shadow: 2.5px 3px 0 #18181b !important;
-  border-radius: 8px !important;
+  border-radius: 5px !important;
 }
 
 /* Keep drum pad colorful comic look with thick ink outlines */

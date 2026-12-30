@@ -9,7 +9,8 @@
  *   pos =  1.000 (Max)  -> +6.0 dB (1.995 gain, protected by Master Limiter + soft ceiling)
  */
 
-export const FADER_CAP_HALF_PX = 19;
+export const FADER_CAP_HEIGHT_PX = 54;
+export const FADER_CAP_HALF_PX = FADER_CAP_HEIGHT_PX / 2;
 export const UNITY_FADER_POS = 0.8;
 export const DEFAULT_CHANNEL_FADER_POS = 0.76;
 
