@@ -1752,6 +1752,83 @@ export default function App() {
     }
   };
 
+  // Prevent browser/WebView from navigating away when a file is dragged onto the app window
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+    const onWindowDragOver = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const onWindowDrop = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    window.addEventListener('dragover', onWindowDragOver);
+    window.addEventListener('drop', onWindowDrop);
+    return () => {
+      window.removeEventListener('dragover', onWindowDragOver);
+      window.removeEventListener('drop', onWindowDrop);
+    };
+  }, []);
+
+  const handleDropTimbreFilesOnChannel = async (channelId: string, files: File[]) => {
+    const target =
+      channelsRef.current.find((c) => c.id === channelId) ||
+      channels.find((c) => c.id === channelId);
+    if (!target || !target.power || masterMutedRef.current) return;
+
+    const validFiles = files.filter((f) => {
+      const ext = f.name.split('.').pop()?.toLowerCase() || '';
+      return SUPPORTED_TIMBRE_EXTENSIONS.has(ext);
+    });
+
+    if (validFiles.length === 0) {
+      showLoadError(
+        'Formato não suportado. Arraste arquivos .sf2, .sf3, .sfz, .wav, .aif, .aiff, .ogg, .flac, .mp3 ou .m4a.'
+      );
+      return;
+    }
+
+    const categoryId: TimbreCategoryId = target.categoryId || 'pianos';
+    const folderId = `single-files-${categoryId}`;
+    const stamp = Date.now();
+
+    const newEntries: TimbreFileEntry[] = validFiles.map((f, idx) => {
+      const ext = f.name.split('.').pop()?.toLowerCase() || '';
+      const baseName = ext ? f.name.slice(0, -(ext.length + 1)) : f.name;
+      return {
+        id: `${folderId}-${stamp}-${idx}`,
+        name: baseName,
+        fileName: f.name,
+        relativePath: f.name,
+        extension: ext || 'bin',
+        folderId,
+        categoryId,
+        file: f,
+      };
+    });
+
+    setTimbreFolders((prev) => {
+      const existing = prev.find((f) => f.id === folderId);
+      if (existing) {
+        return prev.map((f) =>
+          f.id === folderId ? { ...f, files: [...newEntries, ...f.files] } : f
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: folderId,
+          name: 'Timbres Avulsos',
+          categoryId,
+          files: newEntries,
+          addedAt: stamp,
+        },
+      ];
+    });
+
+    await handleSelectTimbreForChannel(channelId, newEntries[0]);
+  };
+
   const handleStepChannelTimbre = (channelId: string, direction: -1 | 1) => {
     const ch = channelsRef.current.find((c) => c.id === channelId);
     if (!ch || !ch.power || masterMutedRef.current) return;
@@ -2854,6 +2931,7 @@ export default function App() {
                 masterMuted={masterMuted}
                 availableTimbres={availableTimbres}
                 onSelectTimbre={(id, entry) => void handleSelectTimbreForChannel(id, entry)}
+                onDropTimbreFiles={(id, files) => void handleDropTimbreFilesOnChannel(id, files)}
                 onStepTimbre={handleStepChannelTimbre}
                 onUpdate={handleUpdateChannel}
                 onOpenTimbrePicker={(id) => {

@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, ChevronUp, ChevronDown, Check } from 'lucide-react';
+import { Plus, ChevronUp, ChevronDown, Check, Upload } from 'lucide-react';
 import { ChannelState, KnobTarget, TimbreFileEntry, TIMBRE_CATEGORIES } from '../types';
 import { audioEngine } from '../audioEngine';
 import { MidiMappable, useMidiLearn } from '../MidiLearnContext';
@@ -157,6 +157,7 @@ interface ChannelStripProps {
   masterMuted?: boolean;
   availableTimbres?: TimbreFileEntry[];
   onSelectTimbre?: (channelId: string, entry: TimbreFileEntry) => void;
+  onDropTimbreFiles?: (channelId: string, files: File[]) => void;
   onStepTimbre?: (channelId: string, direction: -1 | 1) => void;
   onUpdate: (updated: ChannelState) => void;
   onSelectFx: (channelId: string) => void;
@@ -172,6 +173,7 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
   masterMuted = false,
   availableTimbres = [],
   onSelectTimbre,
+  onDropTimbreFiles,
   onStepTimbre,
   onUpdate,
   onSelectFx,
@@ -198,7 +200,23 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
 
   const nameBtnRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const dragDepthRef = useRef(0);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [isTimbreMenuOpen, setIsTimbreMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isDragOver) return;
+    const resetDrag = () => {
+      dragDepthRef.current = 0;
+      setIsDragOver(false);
+    };
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('drop', resetDrag);
+    return () => {
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('drop', resetDrag);
+    };
+  }, [isDragOver]);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({
     top: 0,
     left: 0,
@@ -562,20 +580,103 @@ const ChannelStripInner: React.FC<ChannelStripProps> = ({
   })();
   const hasWallpaper = Boolean(resolvedWallpaper);
 
+  const hasFilesInDrag = (dt: DataTransfer | null): boolean =>
+    Boolean(dt && Array.from(dt.types || []).includes('Files'));
+
+  const handleCardDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasFilesInDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleCardDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasFilesInDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = effectivePower ? 'copy' : 'none';
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleCardDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasFilesInDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleCardDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasFilesInDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    if (!effectivePower || !onDropTimbreFiles) return;
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      onDropTimbreFiles(channel.id, files);
+    }
+  };
+
   return (
     <div
       data-channel-card={channel.id}
+      onDragEnter={handleCardDragEnter}
+      onDragOver={handleCardDragOver}
+      onDragLeave={handleCardDragLeave}
+      onDrop={handleCardDrop}
       className={`relative flex flex-col flex-1 min-w-[144px] max-w-[198px] h-full rounded-[14px] overflow-hidden select-none transition-all duration-150 ${
         !effectivePower ? 'opacity-55 grayscale-[0.35]' : ''
       }`}
       style={{
         background: `linear-gradient(180deg, ${accent.bgTop} 0%, #091120 26%, #060b15 78%, ${accent.bgBottom} 100%)`,
-        border: `1px solid ${accent.border}`,
-        boxShadow: isFxSelected && effectivePower
+        border: isDragOver ? `1.5px solid ${accent.primary}` : `1px solid ${accent.border}`,
+        boxShadow: isDragOver
+          ? `0 0 30px ${accent.glow}, inset 0 0 18px ${accent.bgTop}`
+          : isFxSelected && effectivePower
           ? `0 0 26px ${accent.glow}, inset 0 1px 0 rgba(255,255,255,0.28)`
           : `0 12px 32px rgba(0,0,0,0.48), 0 0 14px ${accent.bgBottom}`,
       }}
     >
+      {isDragOver && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-1.5 z-40 pointer-events-none rounded-[10px] border-2 border-dashed flex flex-col items-center justify-center gap-2 px-3 text-center backdrop-blur-[3px]"
+          style={{
+            borderColor: accent.primary,
+            backgroundColor: 'rgba(6, 11, 22, 0.84)',
+          }}
+        >
+          <div
+            className="w-10 h-10 rounded-full flex items-center justify-center border"
+            style={{
+              borderColor: accent.border,
+              backgroundColor: accent.bgTop,
+              color: effectivePower ? accent.text : '#94a3b8',
+            }}
+          >
+            <Upload className="w-5 h-5" />
+          </div>
+          <span className="text-[12px] font-bold text-white leading-tight">
+            {masterMuted
+              ? 'Master mutado'
+              : !channel.power
+              ? 'Canal desligado'
+              : 'Solte para carregar'}
+          </span>
+          <span className="text-[10px] font-mono text-slate-300/90 leading-snug">
+            {effectivePower
+              ? '.sf2 · .sfz · .wav · .mp3'
+              : masterMuted
+              ? 'Desmute o Master'
+              : 'Ligue o canal primeiro'}
+          </span>
+        </div>
+      )}
       {/* Signature illuminated top edge bar */}
       <div
         aria-hidden="true"
