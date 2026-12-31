@@ -228,25 +228,46 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
     onUpdate(next);
   };
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const stripFileExt = (fileName: string) => {
+    const ext = fileName.split('.').pop()?.toLowerCase() || '';
+    return ext ? fileName.slice(0, -(ext.length + 1)) : fileName;
+  };
 
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    const cleanName = ext ? file.name.slice(0, -(ext.length + 1)) : file.name;
-
-    await audioEngine.loadPadFile(file);
-
+  const applyLoadedPadSample = (fileName: string) => {
+    const cleanName = stripFileExt(fileName);
     const next: ContinuousPadState = {
       ...pads,
-      sampleName: cleanName || file.name,
-      sampleFileName: file.name,
+      sampleName: cleanName || fileName,
+      sampleFileName: fileName,
       level: pads.level > 0 ? pads.level : 0.72,
       volume: padVolume,
     };
     syncAudioPad(next);
     onUpdate(next);
+  };
+
+  const handlePickPadSample = async () => {
+    if (audioEngine.canUseNativePadPicker()) {
+      const res = await audioEngine.pickContinuousPadFile();
+      if (!res.cancelled && res.ok && res.fileName) {
+        applyLoadedPadSample(res.fileName);
+      }
+      return;
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const ok = await audioEngine.loadPadFile(file);
+    if (!ok) return;
+    applyLoadedPadSample(file.name);
   };
 
   const handleClearSample = () => {
@@ -345,11 +366,50 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
   };
 
   // Drum Pad file loading & triggering
-  const openDrumPadFilePicker = (padIndex: number) => {
+  const openDrumPadFilePicker = async (padIndex: number) => {
+    if (audioEngine.canUseNativeDrumPicker()) {
+      const res = await audioEngine.pickDrumPadFiles(padIndex, false);
+      if (!res.cancelled && res.ok && res.files && res.files.length > 0) {
+        const picked = res.files[0];
+        onUpdateDrumPads({
+          ...drumPads,
+          pads: drumPads.pads.map((p) =>
+            p.index === picked.index
+              ? { ...p, name: picked.name || stripFileExt(picked.fileName), fileName: picked.fileName }
+              : p
+          ),
+        });
+      }
+      return;
+    }
     pendingDrumPadIndexRef.current = padIndex;
     if (drumSingleInputRef.current) {
       drumSingleInputRef.current.value = '';
       drumSingleInputRef.current.click();
+    }
+  };
+
+  const handlePickDrumKit = async () => {
+    if (audioEngine.canUseNativeDrumPicker()) {
+      const res = await audioEngine.pickDrumPadFiles(0, true);
+      if (!res.cancelled && res.ok && res.files && res.files.length > 0) {
+        const nextPads = [...drumPads.pads];
+        for (const picked of res.files) {
+          if (picked.index >= 0 && picked.index < nextPads.length) {
+            nextPads[picked.index] = {
+              index: picked.index,
+              name: picked.name || stripFileExt(picked.fileName),
+              fileName: picked.fileName,
+            };
+          }
+        }
+        onUpdateDrumPads({ ...drumPads, pads: nextPads });
+      }
+      return;
+    }
+    if (drumBatchInputRef.current) {
+      drumBatchInputRef.current.value = '';
+      drumBatchInputRef.current.click();
     }
   };
 
@@ -673,7 +733,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={handlePickPadSample}
                   className="h-7 px-2.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-200 hover:text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                   title="Carregar timbre"
                 >
@@ -893,7 +953,7 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => drumBatchInputRef.current?.click()}
+                  onClick={handlePickDrumKit}
                   className="h-7 px-2.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 hover:text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                   title="Selecionar até 16 áudios de bateria de uma vez"
                 >
@@ -953,14 +1013,18 @@ export const ContinuousPadStrip: React.FC<ContinuousPadStripProps> = ({
                       onPointerDown={(e) => {
                         if ((e.target as HTMLElement).closest('button')) return;
                         if (midiLearnActive) return;
+                        if (!isLoaded) return;
                         e.preventDefault();
-                        if (!isLoaded) {
-                          openDrumPadFilePicker(pad.index);
-                          return;
-                        }
                         if (!masterMuted) {
                           audioEngine.triggerDrumPad(pad.index, 120);
                           flashDrumPad(pad.index);
+                        }
+                      }}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('button')) return;
+                        if (midiLearnActive) return;
+                        if (!isLoaded) {
+                          openDrumPadFilePicker(pad.index);
                         }
                       }}
                       onKeyDown={(e) => {

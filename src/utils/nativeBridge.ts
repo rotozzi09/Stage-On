@@ -81,20 +81,34 @@ export function isNativeJuce(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__JUCE__?.backend);
 }
 
-export function callNative<T = unknown>(name: string, ...params: unknown[]): Promise<T | null> {
+export function hasNativeFunction(name: string): boolean {
+  if (!isNativeJuce()) return false;
+  const fns = window.__JUCE__?.initialisationData?.__juce__functions;
+  if (!Array.isArray(fns)) return false;
+  return fns.includes(name);
+}
+
+function callNativeWithTimeout<T = unknown>(
+  name: string,
+  timeoutMs: number,
+  ...params: unknown[]
+): Promise<T | null> {
   if (!ensureListenerInstalled()) return Promise.resolve(null);
   const backend = window.__JUCE__!.backend!;
   const resultId = promiseSeq++;
 
   return new Promise<T | null>((resolve) => {
-    const timeout = setTimeout(() => {
-      pendingPromises.delete(resultId);
-      resolve(null);
-    }, 15000);
+    const timeout =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            pendingPromises.delete(resultId);
+            resolve(null);
+          }, timeoutMs)
+        : null;
 
     pendingPromises.set(resultId, {
       resolve: (val) => {
-        clearTimeout(timeout);
+        if (timeout !== null) clearTimeout(timeout);
         resolve(val as T);
       },
     });
@@ -102,11 +116,19 @@ export function callNative<T = unknown>(name: string, ...params: unknown[]): Pro
     try {
       backend.emitEvent('__juce__invoke', { name, params, resultId });
     } catch {
-      clearTimeout(timeout);
+      if (timeout !== null) clearTimeout(timeout);
       pendingPromises.delete(resultId);
       resolve(null);
     }
   });
+}
+
+export function callNative<T = unknown>(name: string, ...params: unknown[]): Promise<T | null> {
+  return callNativeWithTimeout<T>(name, 15000, ...params);
+}
+
+export function callNativeNoTimeout<T = unknown>(name: string, ...params: unknown[]): Promise<T | null> {
+  return callNativeWithTimeout<T>(name, 0, ...params);
 }
 
 export function callNativeFireAndForget(name: string, ...params: unknown[]): void {
@@ -150,7 +172,7 @@ export async function nativePickTimbreFile(
   if (!isNativeJuce()) {
     return { cancelled: true, ok: false, status: 'cancelled' };
   }
-  const raw = await callNative<string>('stageon_pickTimbreFile', channelIndex, libraryId);
+  const raw = await callNativeNoTimeout<string>('stageon_pickTimbreFile', channelIndex, libraryId);
   return parseSummary(raw);
 }
 
@@ -172,7 +194,7 @@ export interface NativeFolderPickResult {
 
 export async function nativePickTimbreFolder(): Promise<NativeFolderPickResult> {
   if (!isNativeJuce()) return { cancelled: true };
-  const raw = await callNative<string>('stageon_pickTimbreFolder');
+  const raw = await callNativeNoTimeout<string>('stageon_pickTimbreFolder');
   if (typeof raw !== 'string') return { cancelled: true };
   try {
     return JSON.parse(raw) as NativeFolderPickResult;
@@ -183,12 +205,47 @@ export async function nativePickTimbreFolder(): Promise<NativeFolderPickResult> 
 
 export async function nativePickTimbreFiles(): Promise<NativeFolderPickResult> {
   if (!isNativeJuce()) return { cancelled: true };
-  const raw = await callNative<string>('stageon_pickTimbreFiles');
+  const raw = await callNativeNoTimeout<string>('stageon_pickTimbreFiles');
   if (typeof raw !== 'string') return { cancelled: true };
   try {
     return JSON.parse(raw) as NativeFolderPickResult;
   } catch {
     return { cancelled: true };
+  }
+}
+
+export interface NativePickedDrumFile {
+  index: number;
+  name: string;
+  fileName: string;
+  nativePath?: string;
+}
+
+export interface NativeDrumPickResult {
+  cancelled: boolean;
+  ok?: boolean;
+  files?: NativePickedDrumFile[];
+}
+
+export async function nativePickContinuousPadFile(): Promise<NativeLoadSummary> {
+  if (!isNativeJuce()) {
+    return { cancelled: true, ok: false, status: 'cancelled' };
+  }
+  const raw = await callNativeNoTimeout<string>('stageon_pickContinuousPadFile');
+  return parseSummary(raw);
+}
+
+export async function nativePickDrumPadFiles(
+  startPadIndex: number,
+  allowMultiple: boolean
+): Promise<NativeDrumPickResult> {
+  if (!isNativeJuce()) return { cancelled: true, ok: false };
+  const raw = await callNativeNoTimeout<string>('stageon_pickDrumPadFiles', startPadIndex, allowMultiple);
+  if (typeof raw !== 'string') return { cancelled: true, ok: false };
+  try {
+    return JSON.parse(raw) as NativeDrumPickResult;
+  } catch {
+    return { cancelled: true, ok: false };
   }
 }
 

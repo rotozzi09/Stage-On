@@ -745,6 +745,107 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     (*completionHolder)(juce::JSON::toString(juce::var(root)));
                 });
             })
+        .withNativeFunction("stageon_pickContinuousPadFile",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                auto completionHolder = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+                activeChooser = std::make_unique<juce::FileChooser>(
+                    "Selecionar timbre do Pad Contínuo (.wav, .aif, .aiff, .flac, .ogg, .mp3, .m4a, .sf2, .sf3, .sfz)",
+                    juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+                    "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a;*.sf2;*.sf3;*.sfz");
+
+                juce::Component::SafePointer<StageOnAudioProcessorEditor> safeThis(this);
+                const auto flags = juce::FileBrowserComponent::openMode
+                                 | juce::FileBrowserComponent::canSelectFiles;
+                activeChooser->launchAsync(flags, [safeThis, completionHolder](const juce::FileChooser& chooser)
+                {
+                    if (safeThis == nullptr)
+                    {
+                        (*completionHolder)(summaryToJson({}, {}, {}, true));
+                        return;
+                    }
+                    const auto file = chooser.getResult();
+                    if (!file.existsAsFile())
+                    {
+                        (*completionHolder)(summaryToJson({}, {}, {}, true));
+                        return;
+                    }
+
+                    safeThis->audioProcessor.getSampleEngine().requestLoadContinuousPadFile(file);
+
+                    stageon::LoadSummary queued;
+                    queued.ok = true;
+                    queued.status = "loading";
+                    queued.target = "pad";
+                    queued.targetIndex = 0;
+                    queued.fileName = file.getFileName();
+                    (*completionHolder)(juce::JSON::toString(
+                        summaryToVar(queued, {}, file.getFileName(), false, file.getFullPathName()), true));
+                });
+            })
+        .withNativeFunction("stageon_pickDrumPadFiles",
+            [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                const int startPadIndex = args.size() >= 1 ? juce::jlimit(0, 15, static_cast<int>(args[0])) : 0;
+                const bool allowMultiple = args.size() >= 2 ? static_cast<bool>(args[1]) : false;
+                auto completionHolder = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(complete));
+
+                activeChooser = std::make_unique<juce::FileChooser>(
+                    allowMultiple
+                        ? "Selecionar até 16 áudios para o Kit de Drum Pad"
+                        : "Selecionar áudio para o Drum Pad",
+                    juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+                    "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a");
+
+                juce::Component::SafePointer<StageOnAudioProcessorEditor> safeThis(this);
+                int flags = juce::FileBrowserComponent::openMode
+                          | juce::FileBrowserComponent::canSelectFiles;
+                if (allowMultiple)
+                    flags |= juce::FileBrowserComponent::canSelectMultipleItems;
+
+                activeChooser->launchAsync(flags, [safeThis, startPadIndex, allowMultiple, completionHolder](const juce::FileChooser& chooser)
+                {
+                    auto* root = new juce::DynamicObject();
+                    auto results = chooser.getResults();
+                    if (safeThis == nullptr || results.isEmpty())
+                    {
+                        root->setProperty("cancelled", true);
+                        root->setProperty("ok", false);
+                        (*completionHolder)(juce::JSON::toString(juce::var(root)));
+                        return;
+                    }
+
+                    std::sort(results.begin(), results.end(), [](const juce::File& a, const juce::File& b)
+                    {
+                        return a.getFileName().compareNatural(b.getFileName()) < 0;
+                    });
+
+                    juce::Array<juce::var> filesArr;
+                    auto& engine = safeThis->audioProcessor.getSampleEngine();
+                    const int count = allowMultiple ? juce::jmin(results.size(), 16) : 1;
+
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const auto& f = results.getReference(i);
+                        if (!f.existsAsFile())
+                            continue;
+                        const int padIdx = allowMultiple ? i : startPadIndex;
+                        engine.requestLoadDrumPadFile(padIdx, f);
+
+                        auto* item = new juce::DynamicObject();
+                        item->setProperty("index", padIdx);
+                        item->setProperty("name", f.getFileNameWithoutExtension());
+                        item->setProperty("fileName", f.getFileName());
+                        item->setProperty("nativePath", f.getFullPathName());
+                        filesArr.add(juce::var(item));
+                    }
+
+                    root->setProperty("cancelled", filesArr.isEmpty());
+                    root->setProperty("ok", !filesArr.isEmpty());
+                    root->setProperty("files", filesArr);
+                    (*completionHolder)(juce::JSON::toString(juce::var(root)));
+                });
+            })
         .withNativeFunction("stageon_uploadBegin",
             [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {

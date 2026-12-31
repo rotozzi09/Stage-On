@@ -1,12 +1,16 @@
 import { FilterModel, Mod1Type, Mod2Type, ReverbType } from './types';
 import {
+  NativeDrumPickResult,
   NativeLevelsSnapshot,
   NativeLoadSummary,
   Sf2PresetInfo,
   callNativeFireAndForget,
+  hasNativeFunction,
   isNativeJuce,
   nativeGetLevels,
   nativeLoadChannelByLibraryId,
+  nativePickContinuousPadFile,
+  nativePickDrumPadFiles,
   nativePollLoadEvents,
   nativeUploadFile,
 } from './utils/nativeBridge';
@@ -566,6 +570,41 @@ class NativeAudioEngineBridge {
     const toneMode = plusFifth ? 1 : 0;
     const effVol = Math.max(0, Math.min(1, level * volume));
     callNativeFireAndForget('stageon_setContinuousPad', enabled, rootMidi, effVol, cutoff, shimmer, toneMode);
+  }
+
+  public canUseNativePadPicker(): boolean {
+    return hasNativeFunction('stageon_pickContinuousPadFile');
+  }
+
+  public async pickContinuousPadFile(): Promise<NativeLoadSummary> {
+    this.lastLoadError = null;
+    const res = await nativePickContinuousPadFile();
+    if (!res.cancelled && res.ok) {
+      this.pendingLoadCount += 1;
+      this.ensurePolling();
+      this.scheduleEventPoll(80);
+    } else if (!res.cancelled && res.error) {
+      this.lastLoadError = res.error;
+    }
+    return res;
+  }
+
+  public canUseNativeDrumPicker(): boolean {
+    return hasNativeFunction('stageon_pickDrumPadFiles');
+  }
+
+  public async pickDrumPadFiles(
+    startPadIndex: number,
+    allowMultiple: boolean
+  ): Promise<NativeDrumPickResult> {
+    this.lastLoadError = null;
+    const res = await nativePickDrumPadFiles(startPadIndex, allowMultiple);
+    if (!res.cancelled && res.ok && res.files && res.files.length > 0) {
+      this.pendingLoadCount += res.files.length;
+      this.ensurePolling();
+      this.scheduleEventPoll(80);
+    }
+    return res;
   }
 
   public async loadDrumPadFile(padIndex: number, file?: File): Promise<boolean> {

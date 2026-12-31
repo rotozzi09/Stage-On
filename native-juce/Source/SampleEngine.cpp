@@ -415,7 +415,10 @@ void SampleEngine::processJob(const LoadJob& job)
     {
         const juce::SpinLock::ScopedLockType lock(stateLock);
         oldAsset = std::move(drumAssets[static_cast<size_t>(job.index)]);
-        drumAssets[static_cast<size_t>(job.index)] = res.ok() ? res.instrument->zones[0].asset : nullptr;
+        drumAssets[static_cast<size_t>(job.index)] =
+            (res.ok() && res.instrument && !res.instrument->zones.empty())
+                ? res.instrument->zones[0].asset
+                : nullptr;
     }
     else if (job.target == JobTarget::Pad)
     {
@@ -513,6 +516,18 @@ void SampleEngine::requestLoadChannelFromMemory(int channelIndex,
     enqueueJob(std::move(job));
 }
 
+void SampleEngine::requestLoadDrumPadFile(int padIndex, const juce::File& file)
+{
+    LoadJob job;
+    job.kind = JobKind::File;
+    job.target = JobTarget::Drum;
+    job.index = padIndex;
+    job.file = file;
+    job.fileName = file.getFileName();
+    job.libraryId = "native-" + juce::String::toHexString(file.getFullPathName().hashCode64());
+    enqueueJob(std::move(job));
+}
+
 void SampleEngine::requestLoadDrumPadFromMemory(int padIndex,
                                                 juce::MemoryBlock data,
                                                 const juce::String& fileName)
@@ -523,6 +538,18 @@ void SampleEngine::requestLoadDrumPadFromMemory(int padIndex,
     job.index = padIndex;
     job.fileName = fileName;
     job.bytes = std::move(data);
+    enqueueJob(std::move(job));
+}
+
+void SampleEngine::requestLoadContinuousPadFile(const juce::File& file)
+{
+    LoadJob job;
+    job.kind = JobKind::File;
+    job.target = JobTarget::Pad;
+    job.index = 0;
+    job.file = file;
+    job.fileName = file.getFileName();
+    job.libraryId = "native-" + juce::String::toHexString(file.getFullPathName().hashCode64());
     enqueueJob(std::move(job));
 }
 

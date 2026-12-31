@@ -107,7 +107,9 @@ public:
                                        int targetBank = -1, int targetPreset = -1);
     void requestLoadChannelFromMemory(int channelIndex, juce::MemoryBlock data, const juce::String& fileName);
 
+    void requestLoadDrumPadFile(int padIndex, const juce::File& file);
     void requestLoadDrumPadFromMemory(int padIndex, juce::MemoryBlock data, const juce::String& fileName);
+    void requestLoadContinuousPadFile(const juce::File& file);
     void requestLoadContinuousPadFromMemory(juce::MemoryBlock data, const juce::String& fileName);
 
     std::vector<LoadSummary> drainLoadEvents();
