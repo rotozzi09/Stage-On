@@ -636,6 +636,18 @@ html[data-theme="cartoon"] [data-vk-wheels="true"] span {
   color: #18181b !important;
 }
 
+html[data-theme="cartoon"] [data-vk-vel-btn="true"] {
+  background: #fffdf5 !important;
+  color: #18181b !important;
+  border: 2px solid #18181b !important;
+  box-shadow: 1.5px 1.5px 0 #18181b !important;
+}
+
+html[data-theme="cartoon"] [data-vk-vel-btn="true"][data-active="true"] {
+  background: #38bdf8 !important;
+  color: #18181b !important;
+}
+
 html[data-theme="cartoon"] [data-vk-felt="true"] {
   background: #ef4444 !important;
   border-bottom: 2.5px solid #18181b !important;

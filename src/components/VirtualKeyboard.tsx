@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback } from 'react';
+import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { ChannelState } from '../types';
 import { audioEngine } from '../audioEngine';
 import { isMidiInChannelSplit } from '../utils/midiNotes';
@@ -84,6 +84,32 @@ const BLACK_KEYS = KEYS.filter((k) => k.isBlack);
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
+const BLACK_KEY_HEIGHT_RATIO = 0.63; // matches h-[63%] on black keys
+const BLACK_HIT_TEST_RATIO = 0.64; // slight touch tolerance near black tip
+const FIXED_VELOCITY = 104;
+const MIN_TOUCH_VELOCITY = 24;
+const MAX_TOUCH_VELOCITY = 127;
+const DYNAMIC_VEL_STORAGE_KEY = 'stageon_vk_dynamic_vel_v1';
+
+const computeVelocityFromPctY = (pctY: number, isBlack: boolean): number => {
+  // Normalize within the struck key's own vertical span so the tip of a black
+  // key reaches full velocity (127) just like the front lip of a white key.
+  const keySpan = isBlack ? BLACK_KEY_HEIGHT_RATIO : 1;
+  const localY = clamp01(pctY / keySpan);
+  // Small top/bottom comfort zones make pp (base) and ff (tip) effortless to hit.
+  const norm = clamp01((localY - 0.06) / 0.86);
+  const curved = Math.pow(norm, 0.92);
+  return Math.round(MIN_TOUCH_VELOCITY + curved * (MAX_TOUCH_VELOCITY - MIN_TOUCH_VELOCITY));
+};
+
+const readInitialDynamicVelocity = (): boolean => {
+  try {
+    const saved = window.localStorage.getItem(DYNAMIC_VEL_STORAGE_KEY);
+    if (saved === '0' || saved === 'false') return false;
+  } catch {}
+  return true;
+};
+
 export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
   channels,
   anySolo,
@@ -96,6 +122,21 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
   const activePointersRef = useRef<Map<number, PointerState>>(new Map());
   const keyElemMapRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const pressedMidisRef = useRef<Set<number>>(new Set());
+
+  const [dynamicVelocity, setDynamicVelocity] = useState<boolean>(readInitialDynamicVelocity);
+  const dynamicVelocityRef = useRef<boolean>(dynamicVelocity);
+  dynamicVelocityRef.current = dynamicVelocity;
+
+  const handleToggleDynamicVelocity = useCallback(() => {
+    setDynamicVelocity((prev) => {
+      const next = !prev;
+      dynamicVelocityRef.current = next;
+      try {
+        window.localStorage.setItem(DYNAMIC_VEL_STORAGE_KEY, next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Latest props in refs so fast glissandos and wheel drags never stall or leak stale voices
   const channelsRef = useRef(channels);
@@ -365,7 +406,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     };
   }, [invalidateRect, releaseAllPointers, releasePointer, springReturnPitchBend]);
 
-  const hitTestKey = (clientX: number, clientY: number): KeyInfo | null => {
+  const hitTestKey = (clientX: number, clientY: number): { key: KeyInfo; velocity: number } | null => {
     const rect = readRect();
     if (!rect || rect.width === 0 || rect.height === 0) return null;
 
@@ -376,10 +417,15 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     const pctX = (relX / rect.width) * 100;
     const pctY = relY / rect.height;
 
-    if (pctY <= 0.64) {
+    if (pctY <= BLACK_HIT_TEST_RATIO) {
       for (let i = 0; i < BLACK_KEYS.length; i++) {
         const k = BLACK_KEYS[i];
-        if (pctX >= k.x && pctX <= k.x + k.width) return k;
+        if (pctX >= k.x && pctX <= k.x + k.width) {
+          const velocity = dynamicVelocityRef.current
+            ? computeVelocityFromPctY(pctY, true)
+            : FIXED_VELOCITY;
+          return { key: k, velocity };
+        }
       }
     }
 
@@ -387,10 +433,15 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
       WHITE_KEYS.length - 1,
       Math.max(0, Math.floor((pctX / 100) * WHITE_KEYS.length))
     );
-    return WHITE_KEYS[whiteIdx] || null;
+    const whiteKey = WHITE_KEYS[whiteIdx];
+    if (!whiteKey) return null;
+    const velocity = dynamicVelocityRef.current
+      ? computeVelocityFromPctY(pctY, false)
+      : FIXED_VELOCITY;
+    return { key: whiteKey, velocity };
   };
 
-  const triggerNoteOnMatchingChannels = (midi: number): VoiceRef[] => {
+  const triggerNoteOnMatchingChannels = (midi: number, velocity = FIXED_VELOCITY): VoiceRef[] => {
     if (masterMutedRef.current) return [];
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
     const triggered: VoiceRef[] = [];
@@ -404,7 +455,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
         ch.id,
         midi,
         freq,
-        104,
+        velocity,
         ch.engineType,
         ch.engineParams as Record<string, unknown>,
         {
@@ -437,8 +488,9 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
       releasePointer(e.pointerId);
     }
 
-    const key = hitTestKey(e.clientX, e.clientY);
-    if (!key) return;
+    const hit = hitTestKey(e.clientX, e.clientY);
+    if (!hit) return;
+    const { key, velocity } = hit;
 
     if (isLearningSplitRef.current && onCaptureSplitNoteRef.current) {
       onCaptureSplitNoteRef.current(key.midi);
@@ -452,7 +504,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     const alreadyHeld = isMidiHeldByOtherPointer(key.midi, e.pointerId);
     const triggeredVoices = alreadyHeld
       ? findHeldVoicesForMidi(key.midi, e.pointerId)
-      : triggerNoteOnMatchingChannels(key.midi);
+      : triggerNoteOnMatchingChannels(key.midi, velocity);
 
     activePointersRef.current.set(e.pointerId, {
       midi: key.midi,
@@ -472,11 +524,12 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
       return;
     }
 
-    const key = hitTestKey(e.clientX, e.clientY);
-    if (!key) {
+    const hit = hitTestKey(e.clientX, e.clientY);
+    if (!hit) {
       releasePointer(e.pointerId);
       return;
     }
+    const { key, velocity } = hit;
 
     if (key.midi === prev.midi) return;
 
@@ -487,7 +540,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     const alreadyHeldNew = isMidiHeldByOtherPointer(key.midi, e.pointerId);
     const triggeredVoices = alreadyHeldNew
       ? findHeldVoicesForMidi(key.midi, e.pointerId)
-      : triggerNoteOnMatchingChannels(key.midi);
+      : triggerNoteOnMatchingChannels(key.midi, velocity);
 
     activePointersRef.current.set(e.pointerId, {
       midi: key.midi,
@@ -601,8 +654,9 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
       {/* Left Hardware Cheek Block: Pitch Bend & Modulation Wheels */}
       <div
         data-vk-wheels="true"
-        className="w-[116px] sm:w-[132px] shrink-0 bg-gradient-to-b from-[#171d2c] via-[#0e131e] to-[#080b12] border-r-2 border-black/90 shadow-[inset_-1px_0_0_rgba(255,255,255,0.06)] px-2.5 py-2 flex items-stretch gap-2.5"
+        className="w-[116px] sm:w-[132px] shrink-0 bg-gradient-to-b from-[#171d2c] via-[#0e131e] to-[#080b12] border-r-2 border-black/90 shadow-[inset_-1px_0_0_rgba(255,255,255,0.06)] px-2.5 py-1.5 flex flex-col justify-between gap-1.5"
       >
+        <div className="flex-1 min-h-0 flex items-stretch gap-2.5">
         {/* Pitch Bend Wheel */}
         <div className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0">
           <span className="text-[9px] font-mono font-bold tracking-wider text-slate-400 leading-none">
@@ -729,6 +783,28 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
             0%
           </span>
         </div>
+        </div>
+
+        {/* Dynamic Position Velocity Toggle */}
+        <button
+          type="button"
+          data-vk-vel-btn="true"
+          data-active={dynamicVelocity ? 'true' : 'false'}
+          aria-pressed={dynamicVelocity}
+          onClick={handleToggleDynamicVelocity}
+          title={
+            dynamicVelocity
+              ? 'Velocity por posição ATIVO: topo da tecla mais suave, ponta mais forte. Clique para fixar.'
+              : 'Velocity FIXO (104). Clique para ativar dinâmica por posição vertical na tecla.'
+          }
+          className={`h-[18px] w-full shrink-0 rounded-[4px] border text-[8.5px] font-mono font-bold tracking-wider leading-none transition-colors cursor-pointer flex items-center justify-center ${
+            dynamicVelocity
+              ? 'bg-cyan-500/18 border-cyan-400/55 text-cyan-200 hover:bg-cyan-500/26'
+              : 'bg-black/35 border-white/[0.12] text-slate-400 hover:border-white/25 hover:text-slate-200'
+          }`}
+        >
+          {dynamicVelocity ? 'VEL: POS' : 'VEL: FIX'}
+        </button>
       </div>
 
       {/* Right 61-Key Realistic Keybed (C2..C7) */}
