@@ -9,6 +9,7 @@ interface VirtualKeyboardProps {
   masterMuted?: boolean;
   isLearningSplit?: boolean;
   onCaptureSplitNote?: (midi: number) => void;
+  onActiveNotesChange?: (notes: number[]) => void;
 }
 
 interface KeyInfo {
@@ -116,6 +117,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
   masterMuted = false,
   isLearningSplit = false,
   onCaptureSplitNote,
+  onActiveNotesChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const containerRectRef = useRef<DOMRect | null>(null);
@@ -144,12 +146,14 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
   const masterMutedRef = useRef(masterMuted);
   const isLearningSplitRef = useRef(isLearningSplit);
   const onCaptureSplitNoteRef = useRef(onCaptureSplitNote);
+  const onActiveNotesChangeRef = useRef(onActiveNotesChange);
 
   channelsRef.current = channels;
   anySoloRef.current = anySolo;
   masterMutedRef.current = masterMuted;
   isLearningSplitRef.current = isLearningSplit;
   onCaptureSplitNoteRef.current = onCaptureSplitNote;
+  onActiveNotesChangeRef.current = onActiveNotesChange;
 
   // Pitch Bend (0..1, center = 0.5, spring-returns to 0.5 on release) & Modulation (CC1 0..1)
   // Updated directly via DOM refs so wheel drags and spring animations trigger ZERO React re-renders.
@@ -241,6 +245,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     });
 
     pressedMidisRef.current = next;
+    onActiveNotesChangeRef.current?.(Array.from(next));
   }, []);
 
   const sendPitchBendToChannels = useCallback((norm01: number) => {
@@ -345,11 +350,15 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
       } catch {}
     });
     activePointersRef.current.clear();
+    const hadPressed = pressedMidisRef.current.size > 0;
     pressedMidisRef.current.forEach((midi) => {
       const el = keyElemMapRef.current.get(midi);
       if (el) el.dataset.pressed = 'false';
     });
     pressedMidisRef.current.clear();
+    if (hadPressed) {
+      onActiveNotesChangeRef.current?.([]);
+    }
   }, []);
 
   const invalidateRect = useCallback(() => {

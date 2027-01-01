@@ -233,6 +233,7 @@ export interface ConnectedMidiDevice {
 
 export type MidiControlKind = 'continuous' | 'toggle' | 'trigger';
 export type MidiSourceType = 'cc' | 'note' | 'pitchbend' | 'program';
+export type MidiCcButtonMode = 'rising' | 'toggle' | 'pulse';
 
 export interface MidiMapping {
   controlId: string;
@@ -242,6 +243,7 @@ export interface MidiMapping {
   midiChannel: number; // 1..16
   number: number; // CC, Note, or Program number
   deviceId?: string;
+  ccMode?: MidiCcButtonMode;
 }
 
 export interface AudioSettingsState {

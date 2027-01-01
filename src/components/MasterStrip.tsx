@@ -34,6 +34,7 @@ interface MasterStripProps {
   onToggleMasterMute: () => void;
   onOpenVst3: () => void;
   vstPlugins: Vst3PluginSlot[];
+  activeChordName?: string;
 }
 
 export const MasterStrip: React.FC<MasterStripProps> = React.memo(({
@@ -44,6 +45,7 @@ export const MasterStrip: React.FC<MasterStripProps> = React.memo(({
   onToggleMasterMute,
   onOpenVst3,
   vstPlugins,
+  activeChordName = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -293,6 +295,20 @@ export const MasterStrip: React.FC<MasterStripProps> = React.memo(({
                 boxShadow: `0 0 8px ${MASTER_ACCENT.glow}`,
               }}
             />
+          </div>
+
+          <div className="flex-1 flex items-center justify-center min-h-0 px-1 pointer-events-none">
+            {activeChordName && (
+              <div
+                className="text-[15px] font-extrabold tracking-[0.14em] text-white leading-tight text-center truncate max-w-full pl-[0.14em]"
+                style={{
+                  textShadow: `0 0 16px ${MASTER_ACCENT.glow}, 0 2px 8px rgba(0,0,0,0.98), 0 0 4px rgba(0,0,0,0.9)`,
+                }}
+                title={activeChordName}
+              >
+                {activeChordName}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-300/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
@@ -568,5 +584,6 @@ export const MasterStrip: React.FC<MasterStripProps> = React.memo(({
   prev.masterVolume === next.masterVolume &&
   prev.masterMuted === next.masterMuted &&
   prev.masterBoost === next.masterBoost &&
-  prev.vstPlugins === next.vstPlugins
+  prev.vstPlugins === next.vstPlugins &&
+  prev.activeChordName === next.activeChordName
 );

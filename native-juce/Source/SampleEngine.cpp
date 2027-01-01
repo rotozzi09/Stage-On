@@ -2801,16 +2801,6 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     drumPeakL.store(dPkL, std::memory_order_relaxed);
     drumPeakR.store(dPkR, std::memory_order_relaxed);
 
-    // Professional mix summing headroom scaling (~-3.35 dB bus headroom) to prevent digital clipping/distortion
-    // when multiple channels, drum pads, and continuous pads are playing simultaneously.
-    constexpr float kMixHeadroom = 0.68f;
-    for (int s = 0; s < numSamples; ++s)
-    {
-        outL[s] *= kMixHeadroom;
-        if (outR != nullptr)
-            outR[s] *= kMixHeadroom;
-    }
-
     // Advance gentle mod-wheel vibrato phase once per block (~5.4 Hz)
     modVibratoPhase += (5.4 * static_cast<double>(numSamples)) / std::max(1.0, currentSampleRate);
     if (modVibratoPhase >= 1.0)
@@ -2836,13 +2826,19 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         }
     }
 
+    // Professional mix summing headroom (~-3.35 dB bus headroom) folded into master gain
+    // (filters above are strictly linear, avoiding an extra full-buffer loop every block).
+    constexpr float kMixHeadroom = 0.68f;
     constexpr float kExtraBoostGain = 1.9952623f; // +6.0 dB extra gain boost (protected by limiter + soft ceiling)
     const float boostMult = masterBoost.load(std::memory_order_relaxed) ? kExtraBoostGain : 1.0f;
     const float mGain = masterMuted.load(std::memory_order_relaxed)
         ? 0.0f
-        : faderPosToGain(masterVolume.load(std::memory_order_relaxed)) * boostMult;
+        : faderPosToGain(masterVolume.load(std::memory_order_relaxed)) * boostMult * kMixHeadroom;
     const float prevGain = lastMasterGain;
     lastMasterGain = mGain;
+
+    float mPkL = 0.0f;
+    float mPkR = 0.0f;
 
     if (mGain <= 0.0f && prevGain <= 0.0f)
     {
@@ -2869,20 +2865,18 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
 
         for (int s = 0; s < numSamples; ++s)
         {
-            outL[s] = safetySoftCeiling(outL[s]);
+            const float sl = safetySoftCeiling(outL[s]);
+            outL[s] = sl;
+            mPkL = std::max(mPkL, std::abs(sl));
             if (outR != nullptr)
-                outR[s] = safetySoftCeiling(outR[s]);
+            {
+                const float sr = safetySoftCeiling(outR[s]);
+                outR[s] = sr;
+                mPkR = std::max(mPkR, std::abs(sr));
+            }
         }
     }
 
-    float mPkL = 0.0f;
-    float mPkR = 0.0f;
-    for (int s = 0; s < numSamples; ++s)
-    {
-        mPkL = std::max(mPkL, std::abs(outL[s]));
-        if (outR != nullptr)
-            mPkR = std::max(mPkR, std::abs(outR[s]));
-    }
     masterPeakL.store(mPkL, std::memory_order_relaxed);
     masterPeakR.store(outR != nullptr ? mPkR : mPkL, std::memory_order_relaxed);
 

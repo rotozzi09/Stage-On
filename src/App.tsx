@@ -17,6 +17,7 @@ import {
   TimbreFileEntry,
   TimbreFolder,
   MidiMapping,
+  MidiCcButtonMode,
   Mod1Type,
   Mod2Type,
   FilterModel,
@@ -40,6 +41,7 @@ import { FlowchartLines } from './components/FlowchartLines';
 import { SharedKnobSvgDefs } from './components/FxKnob';
 import { audioEngine } from './audioEngine';
 import { midiToNoteName, noteNameToMidi, isMidiInChannelSplit } from './utils/midiNotes';
+import { detectChordName } from './utils/chordDetector';
 import {
   isNativeJuce,
   nativePickTimbreFile,
@@ -105,8 +107,8 @@ const createEmptyChannel = (index: number): ChannelState => ({
   plusOctave: false,
   plusOctaveShift: 1,
   transpose: 0,
-  splitLo: 'C1',
-  splitHi: 'G6',
+  splitLo: 'C0',
+  splitHi: 'C7',
   velocityCurve: 'medium',
   midiChannel: 'omni',
   vst3Enabled: false,
@@ -1084,6 +1086,38 @@ export default function App() {
   const [midiDevices, setMidiDevices] = useState<ConnectedMidiDevice[]>([]);
   const [selectedMidiDeviceId, setSelectedMidiDeviceId] = useState<string>('all');
   const [midiAccessStatus, setMidiAccessStatus] = useState<'ready' | 'unsupported' | 'denied'>('ready');
+  const [activeChordName, setActiveChordName] = useState<string>('');
+  const vkNotesRef = useRef<number[]>([]);
+  const hwMidiNotesRef = useRef<Set<number>>(new Set());
+  const syncActiveChord = React.useCallback(() => {
+    const vkLen = vkNotesRef.current.length;
+    const hwSize = hwMidiNotesRef.current.size;
+    if (vkLen === 0 && hwSize === 0) {
+      setActiveChordName((prev) => (prev === '' ? prev : ''));
+      return;
+    }
+    const combined: number[] =
+      vkLen > 0 && hwSize > 0
+        ? [...vkNotesRef.current, ...hwMidiNotesRef.current]
+        : vkLen > 0
+          ? vkNotesRef.current
+          : Array.from(hwMidiNotesRef.current);
+    const next = detectChordName(combined);
+    setActiveChordName((prev) => (prev === next ? prev : next));
+  }, []);
+  const handleVirtualActiveNotesChange = React.useCallback(
+    (notes: number[]) => {
+      vkNotesRef.current = notes;
+      syncActiveChord();
+    },
+    [syncActiveChord]
+  );
+  useEffect(() => {
+    if (!showKeyboard && vkNotesRef.current.length > 0) {
+      vkNotesRef.current = [];
+      syncActiveChord();
+    }
+  }, [showKeyboard, syncActiveChord]);
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const singleFileInputRef = useRef<HTMLInputElement>(null);
@@ -2608,7 +2642,14 @@ export default function App() {
           number,
           deviceId: inputId,
         };
-        setMidiMappings((prev) => ({ ...prev, [target.controlId]: newMapping }));
+        setMidiMappings((prev) => {
+          const existing = prev[target.controlId];
+          const nextMapping: MidiMapping =
+            existing?.ccMode && sourceType === 'cc'
+              ? { ...newMapping, ccMode: existing.ccMode }
+              : newMapping;
+          return { ...prev, [target.controlId]: nextMapping };
+        });
         setArmedTarget(null);
         setLastMappedControlId(target.controlId);
         if (mappedFlashTimerRef.current) clearTimeout(mappedFlashTimerRef.current);
@@ -2625,16 +2666,28 @@ export default function App() {
         const prevVal = lastCcValuesRef.current.get(ccKey) ?? 0;
         lastCcValuesRef.current.set(ccKey, d2);
         const isRisingEdge = d2 >= 64 && prevVal < 64;
+        const isFallingEdge = d2 < 64 && prevVal >= 64;
+        const isAnyEdge = isRisingEdge || isFallingEdge;
+        const isHigh = d2 >= 64;
 
         if (midiLearnActiveRef.current && armedTargetRef.current) {
-          bindLearnMapping('cc', cc, norm, isRisingEdge || d2 >= 64);
+          bindLearnMapping('cc', cc, norm, isRisingEdge || isHigh);
           return;
         }
 
         const matched = Object.values(midiMappingsRef.current).filter(
           (m) => m.sourceType === 'cc' && m.midiChannel === midiCh && m.number === cc
         );
-        matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, isRisingEdge));
+        matched.forEach((m) => {
+          const mode: MidiCcButtonMode = m.ccMode ?? 'rising';
+          const isEdge =
+            mode === 'toggle'
+              ? isAnyEdge
+              : mode === 'pulse'
+                ? isHigh
+                : isRisingEdge;
+          applyMappedControlRef.current?.(m.controlId, norm, isEdge);
+        });
 
         // Always forward unmapped core live performance CCs to the native C++ engine (Sustain, Modulation, Expression)
         if (matched.length === 0 && (cc === 64 || cc === 1 || cc === 11)) {
@@ -2743,6 +2796,8 @@ export default function App() {
 
         if (started.length > 0) {
           activeMidiNotes.set(note, started);
+          hwMidiNotesRef.current.add(note);
+          syncActiveChord();
         }
       } else if (isNoteOff) {
         const started = activeMidiNotes.get(note);
@@ -2751,6 +2806,9 @@ export default function App() {
             audioEngine.noteOffVoice(voiceId, channelId, playedMidi);
           });
           activeMidiNotes.delete(note);
+        }
+        if (hwMidiNotesRef.current.delete(note)) {
+          syncActiveChord();
         }
       }
     };
@@ -2965,6 +3023,7 @@ export default function App() {
             onToggleMasterMute={() => setMasterMuted((m) => !m)}
             onOpenVst3={() => setIsVst3Open(true)}
             vstPlugins={vstPlugins}
+            activeChordName={activeChordName}
           />
         </main>
       </div>
@@ -2978,6 +3037,7 @@ export default function App() {
             masterMuted={masterMuted}
             isLearningSplit={Boolean(listeningSplit)}
             onCaptureSplitNote={handleCaptureSplitNote}
+            onActiveNotesChange={handleVirtualActiveNotesChange}
           />
         </div>
       )}
@@ -2996,18 +3056,60 @@ export default function App() {
               : 'Mapeamento MIDI ativo — clique em qualquer controle para mapear'}
           </span>
 
-          {armedTarget && midiMappings[armedTarget.controlId] && (
-            <button
-              type="button"
-              onClick={() => {
-                clearMapping(armedTarget.controlId);
-                setArmedTarget(null);
-              }}
-              className="px-2 py-0.5 rounded-md bg-red-500/20 hover:bg-red-500/35 border border-red-400/45 text-red-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-            >
-              Remover ({formatMidiMappingBadge(midiMappings[armedTarget.controlId])})
-            </button>
-          )}
+          {armedTarget && midiMappings[armedTarget.controlId] && (() => {
+            const mapping = midiMappings[armedTarget.controlId];
+            const showCcMode =
+              mapping.sourceType === 'cc' && mapping.kind !== 'continuous';
+            const activeMode: MidiCcButtonMode = mapping.ccMode ?? 'rising';
+            const modeOptions: Array<{ id: MidiCcButtonMode; label: string; title: string }> = [
+              { id: 'rising', label: 'Momentary', title: 'Dispara só ao subir (0 → 127)' },
+              { id: 'toggle', label: 'Toggle', title: 'Dispara em cada clique (127 e 0)' },
+              { id: 'pulse', label: 'Pulso', title: 'Dispara em todo valor ≥ 64 (mesmo repetido)' },
+            ];
+            return (
+              <>
+                {showCcMode && (
+                  <div className="flex items-center rounded-md bg-black/40 border border-white/[0.12] p-0.5 gap-0.5">
+                    {modeOptions.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setMidiMappings((prev) => {
+                            const curr = prev[armedTarget.controlId];
+                            if (!curr) return prev;
+                            return {
+                              ...prev,
+                              [armedTarget.controlId]: { ...curr, ccMode: opt.id },
+                            };
+                          });
+                        }}
+                        title={opt.title}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          activeMode === opt.id
+                            ? 'bg-amber-400/90 text-slate-950'
+                            : 'text-slate-300 hover:text-white hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearMapping(armedTarget.controlId);
+                    setArmedTarget(null);
+                  }}
+                  className="px-2 py-0.5 rounded-md bg-red-500/20 hover:bg-red-500/35 border border-red-400/45 text-red-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  Remover ({formatMidiMappingBadge(mapping)})
+                </button>
+              </>
+            );
+          })()}
 
           {mappedCount > 0 && (
             <button

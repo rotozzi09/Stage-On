@@ -355,8 +355,8 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
                     cfg.cutoffHz = getFloatProp(parsed, "cutoffHz", 12000.0f);
                     cfg.resonance = getFloatProp(parsed, "resonance", 1.0f);
                     cfg.midiChannel = getIntProp(parsed, "midiChannel", 0);
-                    cfg.splitLo = getIntProp(parsed, "splitLo", 21);
-                    cfg.splitHi = getIntProp(parsed, "splitHi", 108);
+                    cfg.splitLo = getIntProp(parsed, "splitLo", 12);
+                    cfg.splitHi = getIntProp(parsed, "splitHi", 96);
                     cfg.octave = getIntProp(parsed, "octave", 0);
                     cfg.plusOctave = getBoolProp(parsed, "plusOctave", false);
                     cfg.plusOctaveShift = juce::jlimit(-3, 3, getIntProp(parsed, "plusOctaveShift", 1));

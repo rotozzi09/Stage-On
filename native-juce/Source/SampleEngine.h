@@ -29,8 +29,8 @@ struct ChannelConfig
     float cutoffHz = 12000.0f;
     float resonance = 1.0f;
     int midiChannel = 0; // 0 = Omni, 1..16
-    int splitLo = 21;
-    int splitHi = 108;
+    int splitLo = 12;
+    int splitHi = 96;
     int octave = 0;
     bool plusOctave = false;
     int plusOctaveShift = 1; // -3..+3 octaves layered alongside the original note
