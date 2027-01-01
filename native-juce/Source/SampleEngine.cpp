@@ -715,7 +715,7 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
     updateMasterEqCoeffs();
 
     masterLimiter.prepare(stereoSpec);
-    masterLimiter.setThreshold(-1.0f);
+    masterLimiter.setThreshold(-2.5f);
     masterLimiter.setRelease(60.0f);
     lastMasterGain = 0.0f;
     cpuEma = 0.0f;
@@ -2800,6 +2800,16 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     }
     drumPeakL.store(dPkL, std::memory_order_relaxed);
     drumPeakR.store(dPkR, std::memory_order_relaxed);
+
+    // Professional mix summing headroom scaling (~-3.35 dB bus headroom) to prevent digital clipping/distortion
+    // when multiple channels, drum pads, and continuous pads are playing simultaneously.
+    constexpr float kMixHeadroom = 0.68f;
+    for (int s = 0; s < numSamples; ++s)
+    {
+        outL[s] *= kMixHeadroom;
+        if (outR != nullptr)
+            outR[s] *= kMixHeadroom;
+    }
 
     // Advance gentle mod-wheel vibrato phase once per block (~5.4 Hz)
     modVibratoPhase += (5.4 * static_cast<double>(numSamples)) / std::max(1.0, currentSampleRate);
