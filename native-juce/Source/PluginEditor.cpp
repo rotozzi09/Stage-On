@@ -182,7 +182,17 @@ StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& 
 
     addAndMakeVisible(webView);
     webView.setBounds(getLocalBounds());
-    webView.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+
+    {
+        juce::Component::SafePointer<StageOnAudioProcessorEditor> safeEditor(this);
+        juce::MessageManager::callAsync([safeEditor]()
+        {
+            if (safeEditor == nullptr)
+                return;
+            safeEditor->webView.setBounds(safeEditor->getLocalBounds());
+            safeEditor->webView.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+        });
+    }
 
     if (isStandalone)
     {
@@ -1245,14 +1255,21 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
             });
 
 #if JUCE_WINDOWS
+    auto webViewDataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                              .getChildFile("StageOn")
+                              .getChildFile("WebView2");
+    if (!webViewDataDir.isDirectory() && webViewDataDir.createDirectory().failed())
+    {
+        webViewDataDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("StageOnWebView2");
+        webViewDataDir.createDirectory();
+    }
+
     opts = opts
         .withBackend(juce::WebBrowserComponent::Options::Backend::webview2)
         .withWinWebView2Options(
             juce::WebBrowserComponent::Options::WinWebView2{}
-                .withUserDataFolder(
-                    juce::File::getSpecialLocation(juce::File::tempDirectory)
-                        .getChildFile("StageOnWebView2"))
-                .withBuiltInErrorPageDisabled()
+                .withUserDataFolder(webViewDataDir)
                 .withStatusBarDisabled()
                 .withBackgroundColour(juce::Colour(0xff050b16)));
 #endif
@@ -1263,14 +1280,14 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
 juce::String StageOnAudioProcessorEditor::getMimeTypeForExtension(const juce::String& ext)
 {
     const auto lower = ext.toLowerCase();
-    if (lower == "html" || lower == "htm") return "text/html; charset=utf-8";
-    if (lower == "js" || lower == "mjs")   return "application/javascript; charset=utf-8";
-    if (lower == "css")                    return "text/css; charset=utf-8";
+    if (lower == "html" || lower == "htm") return "text/html";
+    if (lower == "js" || lower == "mjs")   return "application/javascript";
+    if (lower == "css")                    return "text/css";
     if (lower == "svg")                    return "image/svg+xml";
     if (lower == "png")                    return "image/png";
     if (lower == "jpg" || lower == "jpeg") return "image/jpeg";
     if (lower == "webp")                   return "image/webp";
-    if (lower == "json")                   return "application/json; charset=utf-8";
+    if (lower == "json")                   return "application/json";
     if (lower == "woff2")                  return "font/woff2";
     if (lower == "woff")                   return "font/woff";
     if (lower == "wasm")                   return "application/wasm";
@@ -1281,14 +1298,35 @@ juce::String StageOnAudioProcessorEditor::getMimeTypeForExtension(const juce::St
 std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::serveZipResource(
     const juce::String& url)
 {
+    auto makeErrorHtml = [](const juce::String& message) -> juce::WebBrowserComponent::Resource
+    {
+        const juce::String html =
+            "<!doctype html><html><head><meta charset=\"UTF-8\">"
+            "<style>html,body{margin:0;padding:32px;background:#050b16;color:#f1f5f9;"
+            "font-family:system-ui,-apple-system,sans-serif;}</style></head>"
+            "<body><h2>Stage On — Erro ao carregar interface</h2>"
+            "<p style=\"color:#94a3b8\">" + message.replace("<", "&lt;").replace(">", "&gt;") + "</p>"
+            "</body></html>";
+        const auto utf8Len = html.getNumBytesAsUTF8();
+        std::vector<std::byte> bytes(utf8Len);
+        if (utf8Len > 0)
+            std::memcpy(bytes.data(), html.toRawUTF8(), utf8Len);
+        return juce::WebBrowserComponent::Resource { std::move(bytes), "text/html" };
+    };
+
     const juce::ScopedLock lock(zipLock);
-    if (webUiZip == nullptr)
-        return std::nullopt;
+    if (webUiZip == nullptr || webUiZip->getNumEntries() == 0)
+        return makeErrorHtml("Pacote embutido webui.zip ausente ou invalido.");
 
     auto cleanPath = url.upToFirstOccurrenceOf("?", false, false)
                         .upToFirstOccurrenceOf("#", false, false)
-                        .replaceCharacter('\\', '/')
-                        .trimCharactersAtStart("/");
+                        .replaceCharacter('\\', '/');
+
+    if (cleanPath.contains("://"))
+        cleanPath = cleanPath.fromFirstOccurrenceOf("://", false, false)
+                             .fromFirstOccurrenceOf("/", false, false);
+
+    cleanPath = cleanPath.trimCharactersAtStart("/");
 
     if (cleanPath.isEmpty())
         cleanPath = "index.html";
@@ -1315,11 +1353,19 @@ std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::
     }
 
     if (entryIndex < 0)
+    {
+        if (cleanPath.equalsIgnoreCase("index.html"))
+            return makeErrorHtml("Arquivo index.html nao encontrado em webui.zip.");
         return std::nullopt;
+    }
 
     std::unique_ptr<juce::InputStream> stream(webUiZip->createStreamForEntry(entryIndex));
     if (stream == nullptr)
+    {
+        if (cleanPath.equalsIgnoreCase("index.html"))
+            return makeErrorHtml("Falha ao abrir stream de index.html em webui.zip.");
         return std::nullopt;
+    }
 
     juce::MemoryBlock mb;
     stream->readIntoMemoryBlock(mb);

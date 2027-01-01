@@ -55,6 +55,8 @@ jobs:
                   for file in sorted(files):
                       full_path = os.path.join(root, file)
                       rel_path = os.path.relpath(full_path, dist_dir).replace(os.sep, '/')
+                      if rel_path.startswith('assets/aistudio/'):
+                          continue
                       zf.write(full_path, rel_path)
           print('Created', out_zip, 'size=', os.path.getsize(out_zip))"
 
