@@ -91,7 +91,7 @@ target_sources(StageOn
 
 if(MSVC)
     set_source_files_properties(Source/stb_vorbis_impl.c PROPERTIES COMPILE_OPTIONS "/W0")
-    target_compile_options(StageOn PRIVATE /WX-)
+    target_compile_options(StageOn PRIVATE /WX- /utf-8)
 else()
     set_source_files_properties(Source/stb_vorbis_impl.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
@@ -168,6 +168,11 @@ if(WIN32)
             JUCE_WASAPI=1
             JUCE_DIRECTSOUND=1
     )
+
+    if(DEFINED JUCE_WEBVIEW2_PACKAGE_LOCATION AND EXISTS "${JUCE_WEBVIEW2_PACKAGE_LOCATION}/Microsoft.Web.WebView2/build/native/include/WebView2.h")
+        target_include_directories(StageOn PRIVATE "${JUCE_WEBVIEW2_PACKAGE_LOCATION}/Microsoft.Web.WebView2/build/native/include")
+        target_compile_definitions(StageOn PRIVATE STAGEON_HAS_WEBVIEW2_HEADER=1)
+    endif()
 
     if(STAGEON_ASIO_COMMON_DIR)
         message(STATUS "StageOn: Enabling native ASIO / ASIO4ALL support using headers at ${STAGEON_ASIO_COMMON_DIR}")
