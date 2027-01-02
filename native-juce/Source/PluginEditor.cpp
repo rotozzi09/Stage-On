@@ -329,7 +329,7 @@ StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& 
     setResizeLimits(640, 420, 4096, 2560);
     setSize(initialWidth, initialHeight);
 
-    initializeWebView(false);
+    initializeWebView();
 
     if (isStandalone)
     {
@@ -391,15 +391,14 @@ void StageOnAudioProcessorEditor::tryStartWebViewIfReady()
         return;
 
     webViewStartAttempted = true;
-    initializeWebView(false);
+    initializeWebView();
 }
 
-void StageOnAudioProcessorEditor::initializeWebView(bool useDefaultUserDataFolder)
+void StageOnAudioProcessorEditor::initializeWebView()
 {
     stopTimer();
     webView.reset();
     webViewStartAttempted = true;
-    usingDefaultUserDataFolder = useDefaultUserDataFolder;
     webViewCreated = false;
     servedIndex = false;
     pageLoaded = false;
@@ -411,6 +410,29 @@ void StageOnAudioProcessorEditor::initializeWebView(bool useDefaultUserDataFolde
 
 #if JUCE_WINDOWS
     _putenv_s("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF050B16");
+    if (softwareMode)
+    {
+        _putenv_s("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                  "--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox "
+                  "--no-proxy-server --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate "
+                  "--disable-background-timer-throttling --disable-renderer-backgrounding");
+    }
+    else
+    {
+        _putenv_s("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                  "--disable-gpu-sandbox --no-proxy-server "
+                  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate "
+                  "--disable-background-timer-throttling --disable-renderer-backgrounding");
+    }
+
+    const auto exeFile = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+    if (exeFile.existsAsFile())
+    {
+        const auto strayDir = exeFile.getParentDirectory().getChildFile(exeFile.getFileName() + ".WebView2");
+        if (strayDir.isDirectory())
+            strayDir.deleteRecursively();
+    }
+
 #if defined(STAGEON_HAS_WEBVIEW2_HEADER) && STAGEON_HAS_WEBVIEW2_HEADER
     {
         LPWSTR verStr = nullptr;
@@ -428,7 +450,7 @@ void StageOnAudioProcessorEditor::initializeWebView(bool useDefaultUserDataFolde
 #endif
 #endif
 
-    auto opts = buildWebViewOptions(useDefaultUserDataFolder);
+    auto opts = buildWebViewOptions();
     webViewSupported = juce::WebBrowserComponent::areOptionsSupported(opts);
 
     if (!webViewSupported)
@@ -477,9 +499,21 @@ void StageOnAudioProcessorEditor::runWindowsWebView2Probe()
     webViewProbeResult = "Probe iniciada...";
     juce::Component::SafePointer<StageOnAudioProcessorEditor> safeEditor(this);
 
-    const std::wstring wideDir = (!usingDefaultUserDataFolder && resolvedWebViewDataDir.isNotEmpty())
-        ? std::wstring(resolvedWebViewDataDir.toWideCharPointer())
-        : std::wstring();
+    // Always use an isolated probe folder so we never contend on the live WebView2 profile lock.
+    juce::File probeDir;
+    if (resolvedWebViewDataDir.isNotEmpty())
+        probeDir = juce::File(resolvedWebViewDataDir).getSiblingFile("WebView2_Probe");
+    else
+        probeDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("StageOnWebView2_Probe");
+
+    probeDir.createDirectory();
+    const std::wstring wideDir(probeDir.getFullPathName().toWideCharPointer());
+
+    if (wideDir.empty())
+    {
+        webViewProbeResult = "Pasta de probe nao definida";
+        return;
+    }
 
     const HWND hostHwnd = (getPeer() != nullptr) ? static_cast<HWND>(getPeer()->getNativeHandle()) : nullptr;
     auto* handler = new WebView2EnvProbeHandler(hostHwnd, [safeEditor](HRESULT envHr, bool hasEnv, HRESULT ctrlHr)
@@ -498,7 +532,7 @@ void StageOnAudioProcessorEditor::runWindowsWebView2Probe()
 
     const HRESULT startHr = ::CreateCoreWebView2EnvironmentWithOptions(
         nullptr,
-        wideDir.empty() ? nullptr : wideDir.c_str(),
+        wideDir.c_str(),
         nullptr,
         handler);
     handler->Release();
@@ -523,7 +557,7 @@ void StageOnAudioProcessorEditor::timerCallback()
         return;
     }
 
-    if (uiMounted)
+    if (uiMounted.load(std::memory_order_acquire))
     {
         stopTimer();
         diagnosticActive = false;
@@ -533,46 +567,54 @@ void StageOnAudioProcessorEditor::timerCallback()
         return;
     }
 
+    // Do not penalize WebView2 before the native window peer exists and is visible.
+    if (!isShowing() || getPeer() == nullptr)
+        return;
+
     ++watchdogTicks;
 
-    if (!servedIndex && watchdogTicks == 1 && webView != nullptr && lastRequestedUrl.isEmpty())
+    if (servedIndex.load(std::memory_order_acquire) || pageLoaded.load(std::memory_order_acquire))
     {
-        webView->setBounds(getLocalBounds());
-        webView->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
-    }
-
-    if (!servedIndex && !usingDefaultUserDataFolder && watchdogTicks == 3)
-    {
-        probeRan = false;
-        initializeWebView(true);
+        // Internal web assets are loading/loaded cleanly; keep browser visible
+        if (webView != nullptr && !webView->isVisible())
+            webView->setVisible(true);
+        if (watchdogTicks >= 20) // After 30 seconds, stop the timer
+            stopTimer();
         return;
     }
 
-    if ((!servedIndex && watchdogTicks >= 4) || watchdogTicks >= 6)
+    // If normal GPU-accelerated Edge WebView2 stalls before serving index.html (12s after peer ready),
+    // automatically retry once in Safe (CPU / no-GPU) mode with an isolated profile.
+    if (!servedIndex.load(std::memory_order_acquire) && !softwareMode && !triedSoftwareFallback && watchdogTicks >= 8)
+    {
+        triedSoftwareFallback = true;
+        softwareMode = true;
+        probeRan = false;
+        initializeWebView();
+        return;
+    }
+
+    if (!servedIndex.load(std::memory_order_acquire) && watchdogTicks >= 16)
     {
         stopTimer();
         diagnosticActive = true;
         if (networkError.isEmpty())
-        {
-            if (!servedIndex)
-                networkError = "O motor WebView2 nao iniciou a navegacao interna (index.html nao foi solicitado).";
-            else if (!pageLoaded)
-                networkError = "O index.html foi entregue, mas o navegador nao concluiu o carregamento da pagina.";
-            else
-                networkError = "A pagina carregou, mas a interface React nao confirmou inicializacao.";
-        }
+            networkError = "O Edge WebView2 travou antes de carregar a interface (mesmo em modo sem GPU).";
+        webView.reset();
+        webViewCreated = false;
         runWindowsWebView2Probe();
-        if (webView != nullptr)
-            webView->setVisible(false);
         repaint();
     }
 }
 
 void StageOnAudioProcessorEditor::handleWebPageFinished(const juce::String& url)
 {
-    pageLoaded = true;
-    lastRequestedUrl = url;
-    if (networkError.isEmpty() && servedIndex)
+    pageLoaded.store(true, std::memory_order_release);
+    {
+        const juce::ScopedLock lock(zipLock);
+        lastRequestedUrl = url;
+    }
+    if (networkError.isEmpty() && servedIndex.load(std::memory_order_acquire))
     {
         diagnosticActive = false;
         if (webView != nullptr && !webView->isVisible())
@@ -593,7 +635,7 @@ bool StageOnAudioProcessorEditor::handleWebPageNetworkError(const juce::String& 
     return false;
 }
 
-juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOptions(bool useDefaultUserDataFolder)
+juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOptions()
 {
     auto opts = juce::WebBrowserComponent::Options{}
         .withKeepPageLoadedWhenBrowserIsHidden()
@@ -1625,44 +1667,40 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
         .withStatusBarDisabled()
         .withBackgroundColour(juce::Colour(0xff050b16));
 
-    if (!useDefaultUserDataFolder)
+    juce::File webViewBaseDir;
     {
-        juce::File webViewBaseDir;
+        wchar_t* localAppData = nullptr;
+        size_t localAppDataLen = 0;
+        if (_wdupenv_s(&localAppData, &localAppDataLen, L"LOCALAPPDATA") == 0 && localAppData != nullptr)
         {
-            char* localAppData = nullptr;
-            size_t localAppDataLen = 0;
-            if (_dupenv_s(&localAppData, &localAppDataLen, "LOCALAPPDATA") == 0 && localAppData != nullptr)
-            {
-                const juce::File candidate(juce::String::fromUTF8(localAppData));
-                std::free(localAppData);
-                if (candidate.isDirectory())
-                    webViewBaseDir = candidate;
-            }
+            const juce::File candidate{ juce::String(localAppData) };
+            std::free(localAppData);
+            if (candidate.isDirectory())
+                webViewBaseDir = candidate;
         }
-
-        if (!webViewBaseDir.isDirectory())
-        {
-            const auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
-            const auto tempParent = tempDir.getParentDirectory();
-            webViewBaseDir = (tempDir.getFileName().equalsIgnoreCase("Temp") && tempParent.isDirectory())
-                ? tempParent
-                : tempDir;
-        }
-
-        auto webViewDataDir = webViewBaseDir.getChildFile("StageOn").getChildFile("WebView2_v2");
-        if (!webViewDataDir.isDirectory() && webViewDataDir.createDirectory().failed())
-        {
-            webViewDataDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                 .getChildFile("StageOnWebView2_v2");
-            webViewDataDir.createDirectory();
-        }
-        resolvedWebViewDataDir = webViewDataDir.getFullPathName();
-        winOpts = winOpts.withUserDataFolder(webViewDataDir);
     }
-    else
+
+    if (!webViewBaseDir.isDirectory())
     {
-        resolvedWebViewDataDir = "(padrao automatico do Windows)";
+        webViewBaseDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                            .getParentDirectory()
+                            .getChildFile("Local");
     }
+
+    if (!webViewBaseDir.isDirectory())
+    {
+        const auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        const auto tempParent = tempDir.getParentDirectory();
+        webViewBaseDir = (tempDir.getFileName().equalsIgnoreCase("Temp") && tempParent.isDirectory())
+            ? tempParent
+            : tempDir;
+    }
+
+    auto webViewDataDir = webViewBaseDir.getChildFile("StageOn")
+                              .getChildFile(softwareMode ? "WebView2_Safe" : "WebView2");
+    webViewDataDir.createDirectory();
+    resolvedWebViewDataDir = webViewDataDir.getFullPathName();
+    winOpts = winOpts.withUserDataFolder(webViewDataDir);
 
     opts = opts
         .withBackend(juce::WebBrowserComponent::Options::Backend::webview2)
@@ -1693,8 +1731,6 @@ juce::String StageOnAudioProcessorEditor::getMimeTypeForExtension(const juce::St
 std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::serveZipResource(
     const juce::String& url)
 {
-    lastRequestedUrl = url;
-
     auto makeErrorHtml = [](const juce::String& message) -> juce::WebBrowserComponent::Resource
     {
         const juce::String html =
@@ -1712,6 +1748,7 @@ std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::
     };
 
     const juce::ScopedLock lock(zipLock);
+    lastRequestedUrl = url;
     if (webUiZip == nullptr || webUiZip->getNumEntries() == 0)
         return makeErrorHtml("Pacote embutido webui.zip ausente ou invalido.");
 
@@ -1785,6 +1822,7 @@ void StageOnAudioProcessorEditor::paint(juce::Graphics& g)
     g.fillAll(juce::Colour(0xff050b16));
 
     retryButtonBounds = {};
+    safeModeButtonBounds = {};
     downloadButtonBounds = {};
     forceShowButtonBounds = {};
 
@@ -1837,17 +1875,23 @@ void StageOnAudioProcessorEditor::paint(juce::Graphics& g)
 #else
     const char* compiledWv2 = "0";
 #endif
+    juce::String lastUrlCopy;
+    {
+        const juce::ScopedLock lock(zipLock);
+        lastUrlCopy = lastRequestedUrl;
+    }
     diagText << "WebView2 compilado: " << compiledWv2
              << " | Suportado (runtime): " << (webViewSupported ? "SIM" : "NAO")
-             << " | Criado: " << (webViewCreated ? "SIM" : "NAO") << "\n"
+             << " | Criado: " << (webViewCreated ? "SIM" : "NAO")
+             << " | Modo: " << (softwareMode ? "SEM GPU" : "PADRAO") << "\n"
              << "Runtime WebView2: " << (webViewRuntimeVersion.isNotEmpty() ? webViewRuntimeVersion : "(desconhecida)") << "\n"
              << "Probe COM: " << (webViewProbeResult.isNotEmpty() ? webViewProbeResult : "(aguardando)") << "\n"
              << "webui.zip entradas: " << zipEntryCount
-             << " | index.html servido: " << (servedIndex ? "SIM" : "NAO")
-             << " | assets: " << assetsServedCount << "\n"
-             << "Pagina concluida: " << (pageLoaded ? "SIM" : "NAO")
-             << " | React montado: " << (uiMounted ? "SIM" : "NAO") << "\n"
-             << "Ultima URL: " << (lastRequestedUrl.isNotEmpty() ? lastRequestedUrl : "(nenhuma)") << "\n"
+             << " | index.html servido: " << (servedIndex.load(std::memory_order_acquire) ? "SIM" : "NAO")
+             << " | assets: " << assetsServedCount.load(std::memory_order_acquire) << "\n"
+             << "Pagina concluida: " << (pageLoaded.load(std::memory_order_acquire) ? "SIM" : "NAO")
+             << " | React montado: " << (uiMounted.load(std::memory_order_acquire) ? "SIM" : "NAO") << "\n"
+             << "Ultima URL: " << (lastUrlCopy.isNotEmpty() ? lastUrlCopy : "(nenhuma)") << "\n"
              << "Pasta WebView2: " << (resolvedWebViewDataDir.isNotEmpty() ? resolvedWebViewDataDir : "(padrao)");
 
     g.setColour(juce::Colour(0xff94a3b8));
@@ -1863,9 +1907,16 @@ void StageOnAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("Tentar Novamente", retryButtonBounds, juce::Justification::centred, true);
 
     btnRow.removeFromLeft(12);
+    safeModeButtonBounds = btnRow.removeFromLeft(200);
+    g.setColour(juce::Colour(0xff334155));
+    g.fillRoundedRectangle(safeModeButtonBounds.toFloat(), 8.0f);
+    g.setColour(juce::Colour(0xffe2e8f0));
+    g.drawText("Modo Seguro (Sem GPU)", safeModeButtonBounds, juce::Justification::centred, true);
+
+    btnRow.removeFromLeft(12);
     if (!webViewSupported)
     {
-        downloadButtonBounds = btnRow.removeFromLeft(210);
+        downloadButtonBounds = btnRow.removeFromLeft(200);
         g.setColour(juce::Colour(0xff1e293b));
         g.fillRoundedRectangle(downloadButtonBounds.toFloat(), 8.0f);
         g.setColour(juce::Colour(0xffe2e8f0));
@@ -1873,7 +1924,7 @@ void StageOnAudioProcessorEditor::paint(juce::Graphics& g)
     }
     else if (webView != nullptr)
     {
-        forceShowButtonBounds = btnRow.removeFromLeft(185);
+        forceShowButtonBounds = btnRow.removeFromLeft(155);
         g.setColour(juce::Colour(0xff1e293b));
         g.fillRoundedRectangle(forceShowButtonBounds.toFloat(), 8.0f);
         g.setColour(juce::Colour(0xffe2e8f0));
@@ -1903,9 +1954,21 @@ void StageOnAudioProcessorEditor::mouseUp(const juce::MouseEvent& e)
     const auto pos = e.getPosition();
     if (retryButtonBounds.contains(pos))
     {
+        softwareMode = false;
+        triedSoftwareFallback = false;
         probeRan = false;
         webViewProbeResult.clear();
-        initializeWebView(false);
+        initializeWebView();
+        return;
+    }
+
+    if (safeModeButtonBounds.contains(pos))
+    {
+        softwareMode = true;
+        triedSoftwareFallback = true;
+        probeRan = false;
+        webViewProbeResult.clear();
+        initializeWebView();
         return;
     }
 

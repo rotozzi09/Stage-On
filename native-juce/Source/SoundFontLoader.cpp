@@ -54,6 +54,27 @@ constexpr uint16_t kSfSampleLeft = 0x0004;
 constexpr uint16_t kSf3VorbisFlag = 0x0010;
 constexpr uint16_t kSf2RomFlag = 0x8000;
 
+inline bool isPianoText(const juce::String& s)
+{
+    const auto lower = s.toLowerCase();
+    return lower.contains("piano")
+        || lower.contains("grand")
+        || lower.contains("upright")
+        || lower.contains("rhodes")
+        || lower.contains("wurl")
+        || lower.contains("clav")
+        || lower.contains("harpsi")
+        || lower.contains("honky")
+        || lower.contains("epiano")
+        || lower.contains("e-piano")
+        || lower.contains("steinway")
+        || lower.contains("yamaha")
+        || lower.contains("bosendorfer")
+        || lower.contains("fazioli")
+        || lower.contains("kawai")
+        || lower.contains("pno");
+}
+
 uint16_t readU16LE(const uint8_t* p)
 {
     return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
@@ -809,11 +830,30 @@ InstrumentLoadResult parseSoundFont2or3(const uint8_t* bytes,
                 z.loopEnabled = hasValidLoop;
                 z.loopStart = relLoopStart;
                 z.loopEnd = relLoopEnd;
+                const float rawDecaySec = timecentsToSeconds(decayTc, 0.01f, 28.0f);
+                const float rawSustain = std::clamp(static_cast<float>(std::pow(10.0, -static_cast<double>(sustainCb) / 200.0)), 0.0f, 1.0f);
+
+                const bool isGmPiano = (presetHdr.bank == 0 && presetHdr.preset <= 7);
+                const bool isPianoZone = isGmPiano
+                                      || isPianoText(presetHdr.name)
+                                      || isPianoText(insts[static_cast<size_t>(instIdx)].name)
+                                      || isPianoText(fileName);
+
                 z.delaySec = timecentsToSeconds(delayTc, 0.0f, 2.0f);
                 z.attackSec = timecentsToSeconds(attackTc, 0.002f, 4.0f);
                 z.holdSec = timecentsToSeconds(holdTc, 0.0f, 4.0f);
-                z.decaySec = timecentsToSeconds(decayTc, 0.01f, 12.0f);
-                z.sustainLevel = std::clamp(static_cast<float>(std::pow(10.0, -static_cast<double>(sustainCb) / 200.0)), 0.0001f, 1.0f);
+                if (isPianoZone && ((z.loopEnabled && rawSustain > 0.08f) || rawSustain > 0.90f))
+                {
+                    const int refKey = std::clamp((keyLo + keyHi) / 2, 0, 127);
+                    const float normKey = static_cast<float>(refKey) / 127.0f;
+                    z.decaySec = std::clamp(26.0f * std::pow(1.0f - normKey * 0.72f, 2.0f), 1.8f, 26.0f);
+                    z.sustainLevel = 0.0f;
+                }
+                else
+                {
+                    z.decaySec = rawDecaySec;
+                    z.sustainLevel = rawSustain <= 0.001f ? 0.0f : rawSustain;
+                }
                 z.releaseSec = timecentsToSeconds(releaseTc, 0.04f, 6.0f);
                 z.filterCutoffHz = cutoffHz;
                 z.asset = asset;
@@ -1145,13 +1185,26 @@ InstrumentLoadResult parseSfzFile(const juce::File& sfzFile, juce::AudioFormatMa
         if (const auto it = op.find("ampeg_hold"); it != op.end())
             z.holdSec = std::clamp(it->second.getFloatValue(), 0.0f, 4.0f);
         if (const auto it = op.find("ampeg_decay"); it != op.end())
-            z.decaySec = std::clamp(it->second.getFloatValue(), 0.01f, 12.0f);
+            z.decaySec = std::clamp(it->second.getFloatValue(), 0.01f, 28.0f);
         if (const auto it = op.find("ampeg_sustain"); it != op.end())
-            z.sustainLevel = std::clamp(it->second.getFloatValue() / 100.0f, 0.0001f, 1.0f);
+            z.sustainLevel = std::clamp(it->second.getFloatValue() / 100.0f, 0.0f, 1.0f);
         if (const auto it = op.find("ampeg_release"); it != op.end())
             z.releaseSec = std::clamp(it->second.getFloatValue(), 0.04f, 6.0f);
         if (const auto it = op.find("cutoff"); it != op.end())
             z.filterCutoffHz = std::clamp(it->second.getFloatValue(), 40.0f, 20000.0f);
+
+        if (isPianoText(sfzFile.getFileNameWithoutExtension())
+            && ((z.loopEnabled && z.sustainLevel > 0.08f) || z.sustainLevel > 0.90f))
+        {
+            const int refKey = std::clamp((z.keyLo + z.keyHi) / 2, 0, 127);
+            const float normKey = static_cast<float>(refKey) / 127.0f;
+            z.decaySec = std::clamp(26.0f * std::pow(1.0f - normKey * 0.72f, 2.0f), 1.8f, 26.0f);
+            z.sustainLevel = 0.0f;
+        }
+        else if (z.sustainLevel <= 0.001f)
+        {
+            z.sustainLevel = 0.0f;
+        }
 
         zones.push_back(std::move(z));
     }

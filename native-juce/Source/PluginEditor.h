@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,12 +35,12 @@ private:
 
     void timerCallback() override;
     void tryStartWebViewIfReady();
-    void initializeWebView(bool useDefaultUserDataFolder = false);
+    void initializeWebView();
     void runWindowsWebView2Probe();
     void handleWebPageFinished(const juce::String& url);
     bool handleWebPageNetworkError(const juce::String& errorInfo);
 
-    juce::WebBrowserComponent::Options buildWebViewOptions(bool useDefaultUserDataFolder);
+    juce::WebBrowserComponent::Options buildWebViewOptions();
     std::optional<juce::WebBrowserComponent::Resource> serveZipResource(const juce::String& url);
     static juce::String getMimeTypeForExtension(const juce::String& ext);
     static juce::String summaryToJson(const stageon::LoadSummary& summary,
@@ -53,17 +54,18 @@ private:
     std::unique_ptr<StageOnWebView> webView;
 
     bool webViewStartAttempted = false;
-    bool usingDefaultUserDataFolder = false;
     bool webViewSupported = true;
     bool webViewCreated = false;
-    bool servedIndex = false;
-    bool pageLoaded = false;
-    bool uiMounted = false;
+    std::atomic<bool> servedIndex { false };
+    std::atomic<bool> pageLoaded { false };
+    std::atomic<bool> uiMounted { false };
     bool diagnosticActive = false;
     bool probeRan = false;
+    bool softwareMode = false;
+    bool triedSoftwareFallback = false;
     int watchdogTicks = 0;
     int zipEntryCount = 0;
-    int assetsServedCount = 0;
+    std::atomic<int> assetsServedCount { 0 };
     juce::String lastRequestedUrl;
     juce::String networkError;
     juce::String resolvedWebViewDataDir;
@@ -71,6 +73,7 @@ private:
     juce::String webViewProbeResult;
 
     juce::Rectangle<int> retryButtonBounds;
+    juce::Rectangle<int> safeModeButtonBounds;
     juce::Rectangle<int> downloadButtonBounds;
     juce::Rectangle<int> forceShowButtonBounds;
 

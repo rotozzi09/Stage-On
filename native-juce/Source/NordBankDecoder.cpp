@@ -1,6 +1,7 @@
 #include "NordBankDecoder.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -66,6 +67,26 @@ inline std::string readCString(const uint8_t* p, size_t maxLen) {
     while (!out.empty() && out.back() == ' ')
         out.pop_back();
     return out;
+}
+
+inline bool isNordPianoName(const std::string& name) {
+    std::string s = name;
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s.find("piano") != std::string::npos
+        || s.find("grand") != std::string::npos
+        || s.find("upright") != std::string::npos
+        || s.find("rhodes") != std::string::npos
+        || s.find("wurl") != std::string::npos
+        || s.find("clav") != std::string::npos
+        || s.find("harpsi") != std::string::npos
+        || s.find("honky") != std::string::npos
+        || s.find("epiano") != std::string::npos
+        || s.find("e-piano") != std::string::npos
+        || s.find("steinway") != std::string::npos
+        || s.find("yamaha") != std::string::npos
+        || s.find("bosendorfer") != std::string::npos
+        || s.find("fazioli") != std::string::npos
+        || s.find("kawai") != std::string::npos;
 }
 
 inline int16_t saturateI16(int64_t v) noexcept {
@@ -462,6 +483,8 @@ std::shared_ptr<const Sf2Bank> parseNpnoBody(const std::string& sourceId,
                     z.loopStart = sStart;
                     z.loopEnd = sEnd;
                 }
+                const float normKey = std::clamp(static_cast<float>(key) / 127.0f, 0.0f, 1.0f);
+                const float pianoDecay = std::clamp(26.0f * std::pow(1.0f - normKey * 0.72f, 2.0f), 1.8f, 26.0f);
                 z.rootKey = st.root;
                 z.fineTune = fineCents;
                 z.attenuationGain = attenGain;
@@ -469,8 +492,8 @@ std::shared_ptr<const Sf2Bank> parseNpnoBody(const std::string& sourceId,
                 z.filterFcHz = 19900.0f;
                 z.attackSec = 0.002f;
                 z.holdSec = 0.0f;
-                z.decaySec = 0.01f;
-                z.sustainLevel = 1.0f;
+                z.decaySec = pianoDecay;
+                z.sustainLevel = 0.0f;
                 z.releaseSec = relSec;
                 preset.zones.push_back(std::move(z));
             };
@@ -1026,11 +1049,14 @@ std::shared_ptr<const Sf2Bank> parseNsmpBody(const std::string& sourceId,
             z.attenuationGain = ze.gain;
             z.pan = pan;
             z.filterFcHz = 19900.0f;
+            const bool isPiano = isNordPianoName(bankName);
+            const float normKey = std::clamp(static_cast<float>(st.rootKey) / 127.0f, 0.0f, 1.0f);
+            const float pianoDecay = std::clamp(26.0f * std::pow(1.0f - normKey * 0.72f, 2.0f), 1.8f, 26.0f);
             z.attackSec = 0.002f;
             z.holdSec = 0.0f;
-            z.decaySec = 0.01f;
-            z.sustainLevel = 1.0f;
-            z.releaseSec = 0.08f;
+            z.decaySec = isPiano ? pianoDecay : 0.01f;
+            z.sustainLevel = isPiano ? 0.0f : 1.0f;
+            z.releaseSec = isPiano ? 0.18f : 0.08f;
             preset.zones.push_back(std::move(z));
         };
 

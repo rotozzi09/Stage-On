@@ -1626,7 +1626,7 @@ void SampleEngine::spawnInstrumentVoices(int channelIndex,
         slot->delaySamplesRemaining = static_cast<int>(z->delaySec * currentSampleRate);
         slot->holdSamplesRemaining = static_cast<int>(z->holdSec * currentSampleRate);
         slot->attackStep = static_cast<float>(1.0 / std::max(1.0, static_cast<double>(z->attackSec) * currentSampleRate));
-        slot->sustainLevel = std::clamp(z->sustainLevel, 0.0001f, 1.0f);
+        slot->sustainLevel = std::clamp(z->sustainLevel, 0.0f, 1.0f);
         slot->decayCoeff = std::min(
             0.999995f,
             static_cast<float>(std::exp(-6.907755278982137 / std::max(1.0, static_cast<double>(z->decaySec) * currentSampleRate))));
@@ -2139,13 +2139,27 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
                         break;
                     case EnvStage::Decay:
                         v.envGain = v.sustainLevel + (v.envGain - v.sustainLevel) * v.decayCoeff;
-                        if (v.envGain - v.sustainLevel <= 0.0005f)
+                        if (v.sustainLevel <= 0.001f && v.envGain <= 0.0005f)
+                        {
+                            v.envGain = 0.0f;
+                            v.active = false;
+                            retireAssetRT(v.asset);
+                            s = targetLen;
+                        }
+                        else if (v.envGain - v.sustainLevel <= 0.0005f)
                         {
                             v.envGain = v.sustainLevel;
                             v.stage = EnvStage::Sustain;
                         }
                         break;
                     case EnvStage::Sustain:
+                        if (v.sustainLevel <= 0.001f)
+                        {
+                            v.envGain = 0.0f;
+                            v.active = false;
+                            retireAssetRT(v.asset);
+                            s = targetLen;
+                        }
                         break;
                     case EnvStage::Release:
                         v.envGain *= v.releaseCoeff;

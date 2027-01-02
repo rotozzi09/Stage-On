@@ -1,6 +1,7 @@
 #include "PluginHostRack.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace stageon
