@@ -1,7 +1,13 @@
-import React, { useRef, useEffect, useCallback, useState } from 'react';
+import React, { useRef, useEffect, useCallback, useState, useImperativeHandle } from 'react';
 import { ChannelState } from '../types';
 import { audioEngine } from '../audioEngine';
 import { isMidiInChannelSplit } from '../utils/midiNotes';
+
+export interface VirtualKeyboardHandle {
+  setExternalNote: (midi: number, pressed: boolean) => void;
+  setExternalNotes: (midis: Iterable<number>) => void;
+  clearExternalNotes: () => void;
+}
 
 interface VirtualKeyboardProps {
   channels: ChannelState[];
@@ -111,17 +117,18 @@ const readInitialDynamicVelocity = (): boolean => {
   return true;
 };
 
-export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
+const VirtualKeyboardInner = React.forwardRef<VirtualKeyboardHandle, VirtualKeyboardProps>(({
   channels,
   anySolo,
   masterMuted = false,
   isLearningSplit = false,
   onCaptureSplitNote,
   onActiveNotesChange,
-}) => {
+}, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const containerRectRef = useRef<DOMRect | null>(null);
   const activePointersRef = useRef<Map<number, PointerState>>(new Map());
+  const externalMidisRef = useRef<Set<number>>(new Set());
   const keyElemMapRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const pressedMidisRef = useRef<Set<number>>(new Set());
 
@@ -225,10 +232,11 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     }
   }, []);
 
-  // Direct DOM attribute sync (zero React re-renders during 120fps glissandos!)
-  const syncVisualActiveNotes = useCallback(() => {
+  // Direct DOM attribute sync (zero React re-renders during 120fps glissandos & MIDI playback!)
+  const syncVisualKeyElements = useCallback(() => {
     const next = new Set<number>();
     activePointersRef.current.forEach((p) => next.add(p.midi));
+    externalMidisRef.current.forEach((midi) => next.add(midi));
 
     pressedMidisRef.current.forEach((midi) => {
       if (!next.has(midi)) {
@@ -245,8 +253,38 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
     });
 
     pressedMidisRef.current = next;
-    onActiveNotesChangeRef.current?.(Array.from(next));
   }, []);
+
+  const syncVisualActiveNotes = useCallback(() => {
+    syncVisualKeyElements();
+    const pointerNotes: number[] = [];
+    activePointersRef.current.forEach((p) => pointerNotes.push(p.midi));
+    onActiveNotesChangeRef.current?.(pointerNotes);
+  }, [syncVisualKeyElements]);
+
+  useImperativeHandle(ref, () => ({
+    setExternalNote(midi: number, pressed: boolean) {
+      if (pressed) {
+        if (!externalMidisRef.current.has(midi)) {
+          externalMidisRef.current.add(midi);
+          syncVisualKeyElements();
+        }
+      } else if (externalMidisRef.current.delete(midi)) {
+        syncVisualKeyElements();
+      }
+    },
+    setExternalNotes(midis: Iterable<number>) {
+      externalMidisRef.current.clear();
+      for (const m of midis) externalMidisRef.current.add(m);
+      syncVisualKeyElements();
+    },
+    clearExternalNotes() {
+      if (externalMidisRef.current.size > 0) {
+        externalMidisRef.current.clear();
+        syncVisualKeyElements();
+      }
+    },
+  }), [syncVisualKeyElements]);
 
   const sendPitchBendToChannels = useCallback((norm01: number) => {
     const clamped = clamp01(norm01);
@@ -877,7 +915,11 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = React.memo(({
       </div>
     </div>
   );
-}, (prev, next) => {
+});
+
+VirtualKeyboardInner.displayName = 'VirtualKeyboard';
+
+export const VirtualKeyboard = React.memo(VirtualKeyboardInner, (prev, next) => {
   if (
     prev.anySolo !== next.anySolo ||
     prev.masterMuted !== next.masterMuted ||

@@ -92,10 +92,16 @@ inline float hermite4(float ym1, float y0, float y1, float y2, float t) noexcept
     return ((c3 * t + c2) * t + c1) * t + c0;
 }
 
+inline float gainSmoothAlpha(double sampleRate, double timeConstSec) noexcept
+{
+    const double denom = std::max(1.0, sampleRate * timeConstSec);
+    return static_cast<float>(1.0 - std::exp(-1.0 / denom));
+}
+
 inline float safetySoftCeiling(float x) noexcept
 {
-    constexpr float kKnee = 0.90f;    // ~ -0.9 dBFS: completely linear & untouched below this
-    constexpr float kCeiling = 0.985f; // ~ -0.13 dBFS: absolute DAC safety ceiling
+    constexpr float kKnee = 0.88f;    // ~ -1.1 dBFS: transparent, completely linear below this
+    constexpr float kCeiling = 0.99f; // ~ -0.09 dBFS: absolute DAC safety ceiling
     const float ax = std::abs(x);
     if (ax <= kKnee)
         return x;
@@ -715,8 +721,8 @@ void SampleEngine::prepare(double sampleRate, int maxBlockSize)
     updateMasterEqCoeffs();
 
     masterLimiter.prepare(stereoSpec);
-    masterLimiter.setThreshold(-2.5f);
-    masterLimiter.setRelease(60.0f);
+    masterLimiter.setThreshold(-1.0f);
+    masterLimiter.setRelease(140.0f);
     lastMasterGain = 0.0f;
     cpuEma = 0.0f;
     dspCpuPercent.store(0.0f, std::memory_order_relaxed);
@@ -2242,8 +2248,6 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
 
         const float prevGainL = bus.lastGainL;
         const float prevGainR = bus.lastGainR;
-        bus.lastGainL = gainL;
-        bus.lastGainR = gainR;
 
         const float mod1Amt = cfg.fxEnabled ? std::clamp(cfg.mod1Amount, 0.0f, 1.0f) : 0.0f;
         const float mod1RateNorm = std::clamp(cfg.mod1Rate, 0.0f, 1.0f);
@@ -2616,19 +2620,17 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
                             ? std::clamp(cfg.vst3Send, 0.0f, 1.0f)
                             : 0.0f;
 
-        const bool rampGain = n > 0 && (std::abs(gainL - prevGainL) > 1e-5f || std::abs(gainR - prevGainR) > 1e-5f);
-        const float invN = n > 0 ? (1.0f / static_cast<float>(n)) : 0.0f;
-        const float stepGL = rampGain ? (gainL - prevGainL) * invN : 0.0f;
-        const float stepGR = rampGain ? (gainR - prevGainR) * invN : 0.0f;
-        float curGL = rampGain ? prevGainL : gainL;
-        float curGR = rampGain ? prevGainR : gainR;
+        const bool smoothGain = std::abs(gainL - prevGainL) > 1e-5f || std::abs(gainR - prevGainR) > 1e-5f;
+        const float chAlpha = gainSmoothAlpha(currentSampleRate, 0.016);
+        float curGL = smoothGain ? prevGainL : gainL;
+        float curGR = smoothGain ? prevGainR : gainR;
 
         for (int s = 0; s < n; ++s)
         {
-            if (rampGain)
+            if (smoothGain)
             {
-                curGL += stepGL;
-                curGR += stepGR;
+                curGL += (gainL - curGL) * chAlpha;
+                curGR += (gainR - curGR) * chAlpha;
             }
             const float outSampleL = chL[s] * curGL;
             const float outSampleR = chR[s] * curGR;
@@ -2647,6 +2649,8 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
                 fxR[s] += outSampleR * sendAmt;
             }
         }
+        bus.lastGainL = std::abs(gainL - curGL) < 1e-5f ? gainL : curGL;
+        bus.lastGainR = std::abs(gainR - curGR) < 1e-5f ? gainR : curGR;
         if (sendAmt > 0.001f && nFx > 0)
             fxBusScratchDirty = true;
 
@@ -2754,10 +2758,9 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
     padPeakL.store(pPkL, std::memory_order_relaxed);
     padPeakR.store(pPkR, std::memory_order_relaxed);
 
-    // Drum Pads (click-free block gain ramp + skip loop when silent)
+    // Drum Pads (click-free sample-accurate exponential gain smoothing + skip loop when silent)
     const float dVol = faderPosToGain(drumVolume.load(std::memory_order_relaxed));
     const float prevDVol = lastDrumGain;
-    lastDrumGain = dVol;
     const bool hasDrumStealTail = std::abs(drumStealTailL) > 1e-5f || std::abs(drumStealTailR) > 1e-5f;
     float dPkL = 0.0f;
     float dPkR = 0.0f;
@@ -2782,13 +2785,13 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             drumScratchDirty = true;
         }
 
-        const bool rampDrum = dN > 0 && std::abs(dVol - prevDVol) > 1e-5f;
-        const float dStep = rampDrum ? ((dVol - prevDVol) / static_cast<float>(dN)) : 0.0f;
-        float curDVol = rampDrum ? prevDVol : dVol;
+        const bool smoothDrum = std::abs(dVol - prevDVol) > 1e-5f;
+        const float dAlpha = gainSmoothAlpha(currentSampleRate, 0.016);
+        float curDVol = smoothDrum ? prevDVol : dVol;
         for (int s = 0; s < dN; ++s)
         {
-            if (rampDrum)
-                curDVol += dStep;
+            if (smoothDrum)
+                curDVol += (dVol - curDVol) * dAlpha;
             const float sl = dL[s] * curDVol;
             const float sr = dR[s] * curDVol;
             dPkL = std::max(dPkL, std::abs(sl));
@@ -2797,6 +2800,11 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
             if (outR != nullptr)
                 outR[s] += sr;
         }
+        lastDrumGain = std::abs(dVol - curDVol) < 1e-5f ? dVol : curDVol;
+    }
+    else
+    {
+        lastDrumGain = dVol;
     }
     drumPeakL.store(dPkL, std::memory_order_relaxed);
     drumPeakR.store(dPkR, std::memory_order_relaxed);
@@ -2826,38 +2834,42 @@ void SampleEngine::process(juce::AudioBuffer<float>& output, const juce::MidiBuf
         }
     }
 
-    // Professional mix summing headroom (~-3.35 dB bus headroom) folded into master gain
-    // (filters above are strictly linear, avoiding an extra full-buffer loop every block).
-    constexpr float kMixHeadroom = 0.68f;
+    // Clean mix headroom (~-2.15 dB) paired with smooth -1.0 dB / 140 ms limiter
+    // preserves full loudness with zero clipping, pumping, or zipper noise.
+    constexpr float kMixHeadroom = 0.78f;
     constexpr float kExtraBoostGain = 1.9952623f; // +6.0 dB extra gain boost (protected by limiter + soft ceiling)
+    const bool isMasterMuted = masterMuted.load(std::memory_order_relaxed);
     const float boostMult = masterBoost.load(std::memory_order_relaxed) ? kExtraBoostGain : 1.0f;
-    const float mGain = masterMuted.load(std::memory_order_relaxed)
+    const float mGain = isMasterMuted
         ? 0.0f
         : faderPosToGain(masterVolume.load(std::memory_order_relaxed)) * boostMult * kMixHeadroom;
     const float prevGain = lastMasterGain;
-    lastMasterGain = mGain;
 
     float mPkL = 0.0f;
     float mPkR = 0.0f;
 
     if (mGain <= 0.0f && prevGain <= 0.0f)
     {
+        lastMasterGain = 0.0f;
         output.clear();
     }
     else
     {
-        // Subtle 22 Hz high-pass removes DC offset and inaudible sub-rumble so +6 dB boost stays punchy
+        const bool smoothMaster = std::abs(mGain - prevGain) > 1e-5f;
+        const double mSmoothSec = isMasterMuted ? 0.006 : 0.018;
+        const float mAlpha = gainSmoothAlpha(currentSampleRate, mSmoothSec);
+        float curMGain = smoothMaster ? prevGain : mGain;
+
+        // Fused 22 Hz DC/sub-rumble high-pass + sample-accurate exponential gain smoothing
         for (int s = 0; s < numSamples; ++s)
         {
-            outL[s] = masterSubHpL.processSample(outL[s]);
+            if (smoothMaster)
+                curMGain += (mGain - curMGain) * mAlpha;
+            outL[s] = masterSubHpL.processSample(outL[s]) * curMGain;
             if (outR != nullptr)
-                outR[s] = masterSubHpR.processSample(outR[s]);
+                outR[s] = masterSubHpR.processSample(outR[s]) * curMGain;
         }
-
-        if (std::abs(mGain - prevGain) > 0.0005f)
-            output.applyGainRamp(0, numSamples, prevGain, mGain);
-        else
-            output.applyGain(mGain);
+        lastMasterGain = std::abs(mGain - curMGain) < 1e-5f ? mGain : curMGain;
 
         juce::dsp::AudioBlock<float> block(output);
         juce::dsp::ProcessContextReplacing<float> context(block);

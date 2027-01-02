@@ -32,7 +32,7 @@ import { ChannelStrip } from './components/ChannelStrip';
 import { MasterStrip } from './components/MasterStrip';
 import { ContinuousPadStrip } from './components/ContinuousPadStrip';
 import { EffectsDrawer } from './components/EffectsDrawer';
-import { VirtualKeyboard } from './components/VirtualKeyboard';
+import { VirtualKeyboard, VirtualKeyboardHandle } from './components/VirtualKeyboard';
 import { SettingsModal } from './components/SettingsModal';
 import { TimbreManagerModal } from './components/TimbreManagerModal';
 import { TimbrePickerModal } from './components/TimbrePickerModal';
@@ -1112,8 +1112,11 @@ export default function App() {
     },
     [syncActiveChord]
   );
+  const virtualKeyboardRef = useRef<VirtualKeyboardHandle>(null);
   useEffect(() => {
-    if (!showKeyboard && vkNotesRef.current.length > 0) {
+    if (showKeyboard) {
+      virtualKeyboardRef.current?.setExternalNotes(hwMidiNotesRef.current);
+    } else if (vkNotesRef.current.length > 0) {
       vkNotesRef.current = [];
       syncActiveChord();
     }
@@ -1995,6 +1998,9 @@ export default function App() {
 
   const handlePanic = () => {
     audioEngine.panic();
+    hwMidiNotesRef.current.clear();
+    virtualKeyboardRef.current?.clearExternalNotes();
+    syncActiveChord();
     setPads((prev) => ({ ...prev, enabled: false }));
   };
 
@@ -2797,6 +2803,7 @@ export default function App() {
         if (started.length > 0) {
           activeMidiNotes.set(note, started);
           hwMidiNotesRef.current.add(note);
+          virtualKeyboardRef.current?.setExternalNote(note, true);
           syncActiveChord();
         }
       } else if (isNoteOff) {
@@ -2807,6 +2814,7 @@ export default function App() {
           });
           activeMidiNotes.delete(note);
         }
+        virtualKeyboardRef.current?.setExternalNote(note, false);
         if (hwMidiNotesRef.current.delete(note)) {
           syncActiveChord();
         }
@@ -3032,6 +3040,7 @@ export default function App() {
       {showKeyboard && (
         <div className="shrink-0 relative z-30">
           <VirtualKeyboard
+            ref={virtualKeyboardRef}
             channels={channels}
             anySolo={anySolo}
             masterMuted={masterMuted}
