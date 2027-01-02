@@ -163,6 +163,7 @@ if(WIN32)
 
     target_compile_definitions(StageOn
         PUBLIC
+            JUCE_USE_WIN_WEBVIEW2=1
             JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
             JUCE_WASAPI=1
             JUCE_DIRECTSOUND=1

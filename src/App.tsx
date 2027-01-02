@@ -1113,9 +1113,13 @@ export default function App() {
     [syncActiveChord]
   );
   const virtualKeyboardRef = useRef<VirtualKeyboardHandle>(null);
+  const hwPitchBendRef = useRef<number>(0.5);
+  const hwModulationRef = useRef<number>(0);
   useEffect(() => {
     if (showKeyboard) {
       virtualKeyboardRef.current?.setExternalNotes(hwMidiNotesRef.current);
+      virtualKeyboardRef.current?.setExternalPitchBend(hwPitchBendRef.current);
+      virtualKeyboardRef.current?.setExternalModulation(hwModulationRef.current);
     } else if (vkNotesRef.current.length > 0) {
       vkNotesRef.current = [];
       syncActiveChord();
@@ -1999,7 +2003,11 @@ export default function App() {
   const handlePanic = () => {
     audioEngine.panic();
     hwMidiNotesRef.current.clear();
+    hwPitchBendRef.current = 0.5;
+    hwModulationRef.current = 0;
     virtualKeyboardRef.current?.clearExternalNotes();
+    virtualKeyboardRef.current?.setExternalPitchBend(0.5);
+    virtualKeyboardRef.current?.setExternalModulation(0);
     syncActiveChord();
     setPads((prev) => ({ ...prev, enabled: false }));
   };
@@ -2216,6 +2224,24 @@ export default function App() {
     }
     if (controlId === 'pads:toggle') {
       if (isEdge) setShowPads((v) => !v);
+      return;
+    }
+    if (controlId === 'vk:pitchBend') {
+      hwPitchBendRef.current = norm;
+      virtualKeyboardRef.current?.setExternalPitchBend(norm);
+      channelsRef.current.forEach((ch) => {
+        if (!ch.power) return;
+        audioEngine.setPitchBend(ch.id, norm);
+      });
+      return;
+    }
+    if (controlId === 'vk:modulation') {
+      hwModulationRef.current = norm;
+      virtualKeyboardRef.current?.setExternalModulation(norm);
+      channelsRef.current.forEach((ch) => {
+        if (!ch.power) return;
+        audioEngine.setMidiCC(ch.id, 1, norm);
+      });
       return;
     }
     if (controlId === 'drum:volume') {
@@ -2697,6 +2723,10 @@ export default function App() {
 
         // Always forward unmapped core live performance CCs to the native C++ engine (Sustain, Modulation, Expression)
         if (matched.length === 0 && (cc === 64 || cc === 1 || cc === 11)) {
+          if (cc === 1) {
+            hwModulationRef.current = norm;
+            virtualKeyboardRef.current?.setExternalModulation(norm);
+          }
           channelsRef.current.forEach((ch) => {
             if (!ch.power) return;
             if (ch.midiChannel !== 'omni' && ch.midiChannel !== midiCh) return;
@@ -2721,6 +2751,8 @@ export default function App() {
         if (matched.length > 0) {
           matched.forEach((m) => applyMappedControlRef.current?.(m.controlId, norm, false));
         } else {
+          hwPitchBendRef.current = norm;
+          virtualKeyboardRef.current?.setExternalPitchBend(norm);
           channelsRef.current.forEach((ch) => {
             if (!ch.power) return;
             if (ch.midiChannel !== 'omni' && ch.midiChannel !== midiCh) return;

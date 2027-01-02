@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -156,12 +157,38 @@ juce::var summaryToVar(const stageon::LoadSummary& summary,
 }
 } // namespace
 
+class StageOnAudioProcessorEditor::StageOnWebView final : public juce::WebBrowserComponent
+{
+public:
+    StageOnWebView(StageOnAudioProcessorEditor& ownerRef, const Options& options)
+        : juce::WebBrowserComponent(options),
+          owner(ownerRef)
+    {
+    }
+
+    void pageFinishedLoading(const juce::String& url) override
+    {
+        owner.handleWebPageFinished(url);
+    }
+
+    bool pageLoadHadNetworkError(const juce::String& errorInfo) override
+    {
+        return owner.handleWebPageNetworkError(errorInfo);
+    }
+
+private:
+    StageOnAudioProcessorEditor& owner;
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StageOnWebView)
+};
+
 StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& p)
     : AudioProcessorEditor(&p),
       audioProcessor(p),
-      webUiZip(openEmbeddedWebUiZip()),
-      webView(buildWebViewOptions())
+      webUiZip(openEmbeddedWebUiZip())
 {
+    if (webUiZip != nullptr)
+        zipEntryCount = webUiZip->getNumEntries();
+
     const bool isStandalone = StageOnStandaloneHooks::isStandaloneAvailable();
 
     int initialWidth = 1280;
@@ -180,19 +207,7 @@ StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& 
     setResizeLimits(640, 420, 4096, 2560);
     setSize(initialWidth, initialHeight);
 
-    addAndMakeVisible(webView);
-    webView.setBounds(getLocalBounds());
-
-    {
-        juce::Component::SafePointer<StageOnAudioProcessorEditor> safeEditor(this);
-        juce::MessageManager::callAsync([safeEditor]()
-        {
-            if (safeEditor == nullptr)
-                return;
-            safeEditor->webView.setBounds(safeEditor->getLocalBounds());
-            safeEditor->webView.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
-        });
-    }
+    initializeWebView();
 
     if (isStandalone)
     {
@@ -239,6 +254,123 @@ juce::String StageOnAudioProcessorEditor::summaryToJson(const stageon::LoadSumma
     return juce::JSON::toString(summaryToVar(summary, libraryId, fileName, cancelled), true);
 }
 
+StageOnAudioProcessorEditor::~StageOnAudioProcessorEditor()
+{
+    stopTimer();
+    webView.reset();
+}
+
+void StageOnAudioProcessorEditor::initializeWebView()
+{
+    stopTimer();
+    webView.reset();
+    webViewCreated = false;
+    servedIndex = false;
+    pageLoaded = false;
+    uiMounted = false;
+    diagnosticActive = false;
+    watchdogTicks = 0;
+    assetsServedCount = 0;
+    networkError.clear();
+
+#if JUCE_WINDOWS
+    _putenv_s("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF050B16");
+#endif
+
+    auto opts = buildWebViewOptions();
+    webViewSupported = juce::WebBrowserComponent::areOptionsSupported(opts);
+
+    if (!webViewSupported)
+    {
+        diagnosticActive = true;
+        networkError = "Microsoft Edge WebView2 Runtime nao detectado ou indisponivel neste sistema Windows.";
+        repaint();
+        return;
+    }
+
+    webView = std::make_unique<StageOnWebView>(*this, opts);
+    webViewCreated = (webView != nullptr);
+
+    if (!webViewCreated)
+    {
+        diagnosticActive = true;
+        networkError = "Falha ao instanciar WebBrowserComponent.";
+        repaint();
+        return;
+    }
+
+    addAndMakeVisible(*webView);
+    webView->setBounds(getLocalBounds());
+
+    juce::Component::SafePointer<StageOnAudioProcessorEditor> safeEditor(this);
+    juce::MessageManager::callAsync([safeEditor]()
+    {
+        if (safeEditor == nullptr || safeEditor->webView == nullptr)
+            return;
+        safeEditor->webView->setBounds(safeEditor->getLocalBounds());
+        safeEditor->webView->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+    });
+
+    startTimer(1800);
+}
+
+void StageOnAudioProcessorEditor::timerCallback()
+{
+    if (uiMounted)
+    {
+        stopTimer();
+        diagnosticActive = false;
+        if (webView != nullptr && !webView->isVisible())
+            webView->setVisible(true);
+        repaint();
+        return;
+    }
+
+    ++watchdogTicks;
+
+    if ((!servedIndex && watchdogTicks >= 2) || watchdogTicks >= 4)
+    {
+        stopTimer();
+        diagnosticActive = true;
+        if (networkError.isEmpty())
+        {
+            if (!servedIndex)
+                networkError = "O motor WebView2 nao iniciou a navegacao interna (index.html nao foi solicitado).";
+            else if (!pageLoaded)
+                networkError = "O index.html foi entregue, mas o navegador nao concluiu o carregamento da pagina.";
+            else
+                networkError = "A pagina carregou, mas a interface React nao confirmou inicializacao.";
+        }
+        if (webView != nullptr)
+            webView->setVisible(false);
+        repaint();
+    }
+}
+
+void StageOnAudioProcessorEditor::handleWebPageFinished(const juce::String& url)
+{
+    pageLoaded = true;
+    lastRequestedUrl = url;
+    if (networkError.isEmpty() && servedIndex)
+    {
+        diagnosticActive = false;
+        if (webView != nullptr && !webView->isVisible())
+            webView->setVisible(true);
+        repaint();
+    }
+}
+
+bool StageOnAudioProcessorEditor::handleWebPageNetworkError(const juce::String& errorInfo)
+{
+    networkError = errorInfo.isNotEmpty() ? errorInfo : "Erro de navegacao ao carregar interface local.";
+    diagnosticActive = true;
+    stopTimer();
+    if (webView != nullptr)
+        webView->setVisible(false);
+    repaint();
+    return false;
+}
+
 juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOptions()
 {
     auto opts = juce::WebBrowserComponent::Options{}
@@ -251,6 +383,17 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
         .withNativeFunction("stageon_isNative",
             [](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
             {
+                complete(true);
+            })
+        .withNativeFunction("stageon_uiReady",
+            [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+            {
+                uiMounted = true;
+                diagnosticActive = false;
+                stopTimer();
+                if (webView != nullptr && !webView->isVisible())
+                    webView->setVisible(true);
+                repaint();
                 complete(true);
             })
         .withNativeFunction("stageon_getAudioState",
@@ -1255,15 +1398,36 @@ juce::WebBrowserComponent::Options StageOnAudioProcessorEditor::buildWebViewOpti
             });
 
 #if JUCE_WINDOWS
-    auto webViewDataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                              .getChildFile("StageOn")
-                              .getChildFile("WebView2");
+    juce::File webViewBaseDir;
+    {
+        char* localAppData = nullptr;
+        size_t localAppDataLen = 0;
+        if (_dupenv_s(&localAppData, &localAppDataLen, "LOCALAPPDATA") == 0 && localAppData != nullptr)
+        {
+            const juce::File candidate(juce::String::fromUTF8(localAppData));
+            std::free(localAppData);
+            if (candidate.isDirectory())
+                webViewBaseDir = candidate;
+        }
+    }
+
+    if (!webViewBaseDir.isDirectory())
+    {
+        const auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        const auto tempParent = tempDir.getParentDirectory();
+        webViewBaseDir = (tempDir.getFileName().equalsIgnoreCase("Temp") && tempParent.isDirectory())
+            ? tempParent
+            : tempDir;
+    }
+
+    auto webViewDataDir = webViewBaseDir.getChildFile("StageOn").getChildFile("WebView2_v2");
     if (!webViewDataDir.isDirectory() && webViewDataDir.createDirectory().failed())
     {
         webViewDataDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                             .getChildFile("StageOnWebView2");
+                             .getChildFile("StageOnWebView2_v2");
         webViewDataDir.createDirectory();
     }
+    resolvedWebViewDataDir = webViewDataDir.getFullPathName();
 
     opts = opts
         .withBackend(juce::WebBrowserComponent::Options::Backend::webview2)
@@ -1298,6 +1462,8 @@ juce::String StageOnAudioProcessorEditor::getMimeTypeForExtension(const juce::St
 std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::serveZipResource(
     const juce::String& url)
 {
+    lastRequestedUrl = url;
+
     auto makeErrorHtml = [](const juce::String& message) -> juce::WebBrowserComponent::Resource
     {
         const juce::String html =
@@ -1374,6 +1540,11 @@ std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::
     if (!bytes.empty())
         std::memcpy(bytes.data(), mb.getData(), bytes.size());
 
+    if (cleanPath.equalsIgnoreCase("index.html"))
+        servedIndex = true;
+    else
+        ++assetsServedCount;
+
     const auto ext = cleanPath.fromLastOccurrenceOf(".", false, false);
     return juce::WebBrowserComponent::Resource { std::move(bytes), getMimeTypeForExtension(ext) };
 }
@@ -1381,9 +1552,128 @@ std::optional<juce::WebBrowserComponent::Resource> StageOnAudioProcessorEditor::
 void StageOnAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff050b16));
+
+    retryButtonBounds = {};
+    downloadButtonBounds = {};
+    forceShowButtonBounds = {};
+
+    const bool showDiagnostic = diagnosticActive || !webViewSupported || !webViewCreated || networkError.isNotEmpty();
+
+    if (!showDiagnostic)
+    {
+        g.setColour(juce::Colour(0xff94a3b8));
+        g.setFont(juce::FontOptions(15.0f));
+        g.drawText("Stage On — Inicializando interface...", getLocalBounds(), juce::Justification::centred, true);
+        return;
+    }
+
+    const auto area = getLocalBounds().reduced(28);
+    const int cardW = juce::jmin(680, area.getWidth());
+    const int cardH = juce::jmin(390, area.getHeight());
+    const auto card = area.withSizeKeepingCentre(cardW, cardH);
+
+    g.setColour(juce::Colour(0xff0b1426));
+    g.fillRoundedRectangle(card.toFloat(), 14.0f);
+    g.setColour(juce::Colour(0xff1e293b));
+    g.drawRoundedRectangle(card.toFloat(), 14.0f, 1.5f);
+
+    auto inner = card.reduced(24);
+    g.setColour(juce::Colour(0xfff8fafc));
+    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.drawText("Stage On — Nao foi possivel abrir a interface", inner.removeFromTop(30), juce::Justification::left, true);
+
+    inner.removeFromTop(8);
+    g.setColour(juce::Colour(0xffcbd5e1));
+    g.setFont(juce::FontOptions(14.0f));
+
+    const juce::String summary = !webViewSupported
+        ? "Este Windows precisa do Microsoft Edge WebView2 Runtime para renderizar a interface do Stage On."
+        : (networkError.isNotEmpty()
+            ? networkError
+            : "O navegador interno nao concluiu o carregamento da interface.");
+    g.drawFittedText(summary, inner.removeFromTop(44), juce::Justification::topLeft, 3);
+
+    inner.removeFromTop(10);
+    auto diagBox = inner.removeFromTop(170);
+    g.setColour(juce::Colour(0xff050a14));
+    g.fillRoundedRectangle(diagBox.toFloat(), 8.0f);
+    g.setColour(juce::Colour(0xff1e293b));
+    g.drawRoundedRectangle(diagBox.toFloat(), 8.0f, 1.0f);
+
+    juce::String diagText;
+#if JUCE_USE_WIN_WEBVIEW2
+    const char* compiledWv2 = "1";
+#else
+    const char* compiledWv2 = "0";
+#endif
+    diagText << "WebView2 compilado: " << compiledWv2
+             << " | Suportado (runtime): " << (webViewSupported ? "SIM" : "NAO")
+             << " | Criado: " << (webViewCreated ? "SIM" : "NAO") << "\n"
+             << "webui.zip entradas: " << zipEntryCount
+             << " | index.html servido: " << (servedIndex ? "SIM" : "NAO")
+             << " | assets: " << assetsServedCount << "\n"
+             << "Pagina concluida: " << (pageLoaded ? "SIM" : "NAO")
+             << " | React montado: " << (uiMounted ? "SIM" : "NAO") << "\n"
+             << "Ultima URL: " << (lastRequestedUrl.isNotEmpty() ? lastRequestedUrl : "(nenhuma)") << "\n"
+             << "Pasta WebView2: " << (resolvedWebViewDataDir.isNotEmpty() ? resolvedWebViewDataDir : "(padrao)");
+
+    g.setColour(juce::Colour(0xff94a3b8));
+    g.setFont(juce::FontOptions(12.5f));
+    g.drawFittedText(diagText, diagBox.reduced(12), juce::Justification::topLeft, 8);
+
+    auto btnRow = inner.removeFromBottom(38);
+    retryButtonBounds = btnRow.removeFromLeft(165);
+    g.setColour(juce::Colour(0xff0284c7));
+    g.fillRoundedRectangle(retryButtonBounds.toFloat(), 8.0f);
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
+    g.drawText("Tentar Novamente", retryButtonBounds, juce::Justification::centred, true);
+
+    btnRow.removeFromLeft(12);
+    if (!webViewSupported)
+    {
+        downloadButtonBounds = btnRow.removeFromLeft(210);
+        g.setColour(juce::Colour(0xff1e293b));
+        g.fillRoundedRectangle(downloadButtonBounds.toFloat(), 8.0f);
+        g.setColour(juce::Colour(0xffe2e8f0));
+        g.drawText("Baixar Edge WebView2", downloadButtonBounds, juce::Justification::centred, true);
+    }
+    else if (webView != nullptr)
+    {
+        forceShowButtonBounds = btnRow.removeFromLeft(185);
+        g.setColour(juce::Colour(0xff1e293b));
+        g.fillRoundedRectangle(forceShowButtonBounds.toFloat(), 8.0f);
+        g.setColour(juce::Colour(0xffe2e8f0));
+        g.drawText("Exibir WebView", forceShowButtonBounds, juce::Justification::centred, true);
+    }
 }
 
 void StageOnAudioProcessorEditor::resized()
 {
-    webView.setBounds(getLocalBounds());
+    if (webView != nullptr)
+        webView->setBounds(getLocalBounds());
+}
+
+void StageOnAudioProcessorEditor::mouseUp(const juce::MouseEvent& e)
+{
+    const auto pos = e.getPosition();
+    if (retryButtonBounds.contains(pos))
+    {
+        initializeWebView();
+        return;
+    }
+
+    if (downloadButtonBounds.contains(pos))
+    {
+        juce::URL("https://developer.microsoft.com/en-us/microsoft-edge/webview2/").launchInDefaultBrowser();
+        return;
+    }
+
+    if (forceShowButtonBounds.contains(pos) && webView != nullptr)
+    {
+        diagnosticActive = false;
+        webView->setVisible(true);
+        webView->setBounds(getLocalBounds());
+        repaint();
+    }
 }

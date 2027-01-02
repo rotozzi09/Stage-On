@@ -9,21 +9,31 @@
 
 #include "PluginProcessor.h"
 
-class StageOnAudioProcessorEditor final : public juce::AudioProcessorEditor
+class StageOnAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                            private juce::Timer
 {
 public:
     explicit StageOnAudioProcessorEditor(StageOnAudioProcessor&);
-    ~StageOnAudioProcessorEditor() override = default;
+    ~StageOnAudioProcessorEditor() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void mouseUp(const juce::MouseEvent&) override;
 
 private:
+    class StageOnWebView;
+    friend class StageOnWebView;
+
     struct PendingUpload
     {
         juce::String fileName;
         juce::MemoryBlock data;
     };
+
+    void timerCallback() override;
+    void initializeWebView();
+    void handleWebPageFinished(const juce::String& url);
+    bool handleWebPageNetworkError(const juce::String& errorInfo);
 
     juce::WebBrowserComponent::Options buildWebViewOptions();
     std::optional<juce::WebBrowserComponent::Resource> serveZipResource(const juce::String& url);
@@ -36,7 +46,24 @@ private:
     StageOnAudioProcessor& audioProcessor;
     juce::CriticalSection zipLock;
     std::unique_ptr<juce::ZipFile> webUiZip;
-    juce::WebBrowserComponent webView;
+    std::unique_ptr<StageOnWebView> webView;
+
+    bool webViewSupported = true;
+    bool webViewCreated = false;
+    bool servedIndex = false;
+    bool pageLoaded = false;
+    bool uiMounted = false;
+    bool diagnosticActive = false;
+    int watchdogTicks = 0;
+    int zipEntryCount = 0;
+    int assetsServedCount = 0;
+    juce::String lastRequestedUrl;
+    juce::String networkError;
+    juce::String resolvedWebViewDataDir;
+
+    juce::Rectangle<int> retryButtonBounds;
+    juce::Rectangle<int> downloadButtonBounds;
+    juce::Rectangle<int> forceShowButtonBounds;
 
     std::unique_ptr<juce::FileChooser> activeChooser;
     juce::CriticalSection uploadLock;

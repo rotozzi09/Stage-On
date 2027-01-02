@@ -2,6 +2,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import {callNativeFireAndForget} from './utils/nativeBridge';
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -45,3 +46,9 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </AppErrorBoundary>
 );
+
+if (typeof window !== 'undefined') {
+  window.requestAnimationFrame(() => {
+    callNativeFireAndForget('stageon_uiReady');
+  });
+}

@@ -2,11 +2,14 @@ import React, { useRef, useEffect, useCallback, useState, useImperativeHandle } 
 import { ChannelState } from '../types';
 import { audioEngine } from '../audioEngine';
 import { isMidiInChannelSplit } from '../utils/midiNotes';
+import { MidiMappable } from '../MidiLearnContext';
 
 export interface VirtualKeyboardHandle {
   setExternalNote: (midi: number, pressed: boolean) => void;
   setExternalNotes: (midis: Iterable<number>) => void;
   clearExternalNotes: () => void;
+  setExternalPitchBend: (norm01: number) => void;
+  setExternalModulation: (norm01: number) => void;
 }
 
 interface VirtualKeyboardProps {
@@ -284,7 +287,21 @@ const VirtualKeyboardInner = React.forwardRef<VirtualKeyboardHandle, VirtualKeyb
         syncVisualKeyElements();
       }
     },
-  }), [syncVisualKeyElements]);
+    setExternalPitchBend(norm01: number) {
+      const clamped = clamp01(norm01);
+      if (pbAnimRafRef.current !== null) {
+        cancelAnimationFrame(pbAnimRafRef.current);
+        pbAnimRafRef.current = null;
+      }
+      pitchBendRef.current = clamped;
+      syncPitchWheelVisual(clamped);
+    },
+    setExternalModulation(norm01: number) {
+      const clamped = clamp01(norm01);
+      modulationRef.current = clamped;
+      syncModWheelVisual(clamped);
+    },
+  }), [syncVisualKeyElements, syncPitchWheelVisual, syncModWheelVisual]);
 
   const sendPitchBendToChannels = useCallback((norm01: number) => {
     const clamped = clamp01(norm01);
@@ -705,7 +722,13 @@ const VirtualKeyboardInner = React.forwardRef<VirtualKeyboardHandle, VirtualKeyb
       >
         <div className="flex-1 min-h-0 flex items-stretch gap-2.5">
         {/* Pitch Bend Wheel */}
-        <div className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0">
+        <MidiMappable
+          controlId="vk:pitchBend"
+          label="Pitch Bend"
+          kind="continuous"
+          className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0 min-h-0"
+          badgeClassName="-top-1 -right-1"
+        >
           <span className="text-[9px] font-mono font-bold tracking-wider text-slate-400 leading-none">
             PITCH
           </span>
@@ -766,10 +789,16 @@ const VirtualKeyboardInner = React.forwardRef<VirtualKeyboardHandle, VirtualKeyb
           >
             +0.0
           </span>
-        </div>
+        </MidiMappable>
 
         {/* Modulation Wheel */}
-        <div className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0">
+        <MidiMappable
+          controlId="vk:modulation"
+          label="Modulation"
+          kind="continuous"
+          className="flex-1 flex flex-col items-center justify-between gap-1 min-w-0 min-h-0"
+          badgeClassName="-top-1 -right-1"
+        >
           <span className="text-[9px] font-mono font-bold tracking-wider text-slate-400 leading-none">
             MOD
           </span>
@@ -829,7 +858,7 @@ const VirtualKeyboardInner = React.forwardRef<VirtualKeyboardHandle, VirtualKeyb
           >
             0%
           </span>
-        </div>
+        </MidiMappable>
         </div>
 
         {/* Dynamic Position Velocity Toggle */}
