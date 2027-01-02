@@ -329,8 +329,7 @@ StageOnAudioProcessorEditor::StageOnAudioProcessorEditor(StageOnAudioProcessor& 
     setResizeLimits(640, 420, 4096, 2560);
     setSize(initialWidth, initialHeight);
 
-    startTimer(200);
-    tryStartWebViewIfReady();
+    initializeWebView(false);
 
     if (isStandalone)
     {
